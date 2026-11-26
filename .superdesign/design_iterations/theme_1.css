@@ -1,0 +1,56 @@
+/* Friend Grove — 2026 Light Olive & Warm White Editorial Theme
+   Majority crisp daylight white (#FAFBF8 / #FFFFFF) + Botanical Olive Green (#4F6D3A)
+   + Subtle ceramic 3D elevation shadows */
+:root {
+  --background: #FAFBF8;
+  --surface: #FFFFFF;
+  --surface-elevated: #F3F6EE;
+  --surface-hover: #EBF0E4;
+  --foreground: #1C2418;
+  --muted-foreground: #5C6856;
+  --subtle-foreground: #7D8877;
+
+  --primary: #4F6D3A;
+  --primary-hover: #3F592D;
+  --primary-soft: #EEF3E8;
+  --primary-foreground: #FFFFFF;
+
+  --accent: #C68B2C;
+  --accent-soft: #FDF5E6;
+  --accent-foreground: #FFFFFF;
+
+  --destructive: #C84B3C;
+  --border: rgba(34, 48, 26, 0.1);
+  --border-strong: rgba(34, 48, 26, 0.18);
+  --ring: #4F6D3A;
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 9999px;
+
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-display: clamp(2.15rem, 6vw, 2.65rem);
+  --text-heading: clamp(1.6rem, 4.5vw, 1.9rem);
+  --text-body: 1rem;
+  --leading-display: 1.06;
+  --leading-heading: 1.15;
+  --leading-body: 1.55;
+
+  /* Soft tactile 3D ceramic elevation */
+  --shadow-card:
+    0 1px 2px rgba(28, 36, 24, 0.05),
+    0 8px 20px -8px rgba(28, 36, 24, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-orb:
+    0 4px 10px rgba(28, 36, 24, 0.12),
+    0 12px 24px -6px rgba(28, 36, 24, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.9);
+  --shadow-float:
+    0 2px 6px rgba(28, 36, 24, 0.06),
+    0 14px 32px -10px rgba(28, 36, 24, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}

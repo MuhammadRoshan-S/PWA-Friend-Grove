@@ -1,0 +1,250 @@
+@import "tailwindcss";
+@import "../.superdesign/design_iterations/theme_1.css";
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: var(--leading-body);
+    background-color: var(--background);
+    color: var(--foreground);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+    max-width: 65ch;
+  }
+}
+
+.fg-serif {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+}
+
+.fg-display {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-size: var(--text-display);
+  line-height: var(--leading-display);
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+
+.fg-heading {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  font-size: var(--text-heading);
+  line-height: var(--leading-heading);
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.fg-eyebrow {
+  font-size: 0.72rem;
+  line-height: 1.2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.fg-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp Daylight White + Soft Olive Botanical Ambient Ground */
+.fg-ground {
+  background:
+    radial-gradient(ellipse 80% 45% at 50% 18%, rgba(79, 109, 58, 0.08) 0%, rgba(250, 251, 248, 0) 68%),
+    radial-gradient(ellipse 55% 38% at 85% 88%, rgba(198, 139, 44, 0.06) 0%, rgba(250, 251, 248, 0) 62%),
+    var(--background);
+}
+
+/* Tactile White Surface Card with Soft 3D Lift */
+.fg-surface {
+  background: linear-gradient(180deg, #FFFFFF 0%, #FBFDF9 100%);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fg-surface-interactive:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow:
+    0 4px 10px rgba(28, 36, 24, 0.08),
+    0 14px 28px -10px rgba(28, 36, 24, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* Tactile Soft-3D Orb Shadow for Friend Medallions, Logo & Circular Icons */
+.fg-3d-orb {
+  box-shadow: var(--shadow-orb);
+}
+
+.fg-3d-icon {
+  box-shadow:
+    0 2px 5px rgba(28, 36, 24, 0.08),
+    0 6px 14px -4px rgba(28, 36, 24, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Frosted White Floating iOS Dock */
+.fg-dock {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(34, 48, 26, 0.12);
+  box-shadow: var(--shadow-float);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes fgEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fg-enter {
+  animation: fgEnter 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Organic Veins */
+.fg-root-path {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke 0.3s ease, stroke-width 0.3s ease, opacity 0.3s ease;
+}
+
+.fg-root-pulse {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 5 34;
+  animation: fgRootFlow 3.4s linear infinite;
+}
+
+@keyframes fgRootFlow {
+  from { stroke-dashoffset: 78; }
+  to { stroke-dashoffset: 0; }
+}
+
+.fg-track-smooth {
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fgWave {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.fg-recording-bar {
+  animation: fgWave 0.65s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Pure GPU Shared-Element Transition — zero dark artifacts */
+@keyframes fgCenterSettle {
+  0% {
+    transform: translate(-50%, -50%) scale(2.22);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.fg-center-settle {
+  will-change: transform;
+  animation: fgCenterSettle 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes fgVeinDraw {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.85;
+  }
+}
+
+.fg-vein-draw {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  animation: fgVeinDraw 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fgTipBloom {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.fg-tip-bloom {
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: fgTipBloom 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fgChromeReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fg-chrome-reveal {
+  opacity: 0;
+  animation: fgChromeReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-enter, .fg-root-pulse, .fg-recording-bar, .fg-center-settle, .fg-vein-draw, .fg-tip-bloom, .fg-chrome-reveal {
+    animation: none !important;
+  }
+  .fg-vein-draw {
+    stroke-dashoffset: 0;
+    opacity: 0.85;
+  }
+  .fg-tip-bloom, .fg-chrome-reveal {
+    opacity: 1;
+  }
+  .fg-track-smooth, .fg-surface {
+    transition: none !important;
+  }
+}

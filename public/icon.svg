@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#1A3A32" />
+      <stop offset="100%" stop-color="#101D24" />
+    </radialGradient>
+    <linearGradient id="tree" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#BBF7D0" />
+      <stop offset="50%" stop-color="#4ADE80" />
+      <stop offset="100%" stop-color="#15803D" />
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#86EFAC" />
+      <stop offset="50%" stop-color="#E89B2D" />
+      <stop offset="100%" stop-color="#22C55E" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="210" fill="none" stroke="url(#ring)" stroke-width="5" stroke-opacity="0.7" />
+  <circle cx="256" cy="224" r="115" fill="none" stroke="#4ADE80" stroke-width="3" stroke-opacity="0.35" />
+  <path d="M242 368 C244 312, 246 270, 250 218 L262 218 C266 270, 268 312, 270 368 Z" fill="url(#tree)" />
+  <path d="M256 244 C220 208, 174 192, 126 186" fill="none" stroke="url(#tree)" stroke-width="10" stroke-linecap="round" />
+  <path d="M256 244 C292 208, 338 192, 386 186" fill="none" stroke="url(#tree)" stroke-width="10" stroke-linecap="round" />
+  <path d="M256 218 C216 168, 176 134, 146 112" fill="none" stroke="url(#tree)" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M256 218 C296 168, 336 134, 366 112" fill="none" stroke="url(#tree)" stroke-width="8.5" stroke-linecap="round" />
+  <path d="M256 208 C246 154, 242 114, 256 68" fill="none" stroke="#BBF7D0" stroke-width="8" stroke-linecap="round" />
+  <path d="M250 352 C222 384, 172 398, 118 390" fill="none" stroke="url(#tree)" stroke-width="9" stroke-linecap="round" />
+  <path d="M262 352 C290 384, 340 398, 394 390" fill="none" stroke="url(#tree)" stroke-width="9" stroke-linecap="round" />
+  <path d="M256 364 C256 402, 256 426, 256 452" fill="none" stroke="#86EFAC" stroke-width="6.5" stroke-linecap="round" />
+  <circle cx="126" cy="186" r="10" fill="#E89B2D" />
+  <circle cx="386" cy="186" r="10" fill="#E89B2D" />
+  <circle cx="256" cy="68" r="11" fill="#E89B2D" />
+</svg>
