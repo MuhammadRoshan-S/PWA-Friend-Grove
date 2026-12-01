@@ -11,6 +11,12 @@ export interface DeviceIdentity {
   hasStarted: boolean;
 }
 
+export interface ClusterGroup {
+  id: string; // 'cluster-0' .. 'cluster-3'
+  cornerIndex: 0 | 1 | 2 | 3; // 0=TL, 1=TR, 2=BL, 3=BR
+  name: string;
+}
+
 export interface Friend {
   id: string;
   name: string;
@@ -19,6 +25,9 @@ export interface Friend {
   anniversary: string; // YYYY-MM-DD
   joined: boolean;
   isPrimary: boolean;
+  slotIndex?: number; // Explicit branch slot (0..7 inner circle, 0..15 inside a cluster)
+  clusterId?: string; // undefined = Inner 8-branch Circle; 'cluster-0'..'cluster-3' = outer group cluster
+  invitedAt?: string;
   cluster?: string;
   note?: string;
 }
@@ -77,6 +86,24 @@ export interface TimeCapsule {
   locked: boolean;
   createdAt: string;
 }
+
+export interface VoiceWish {
+  id: string;
+  senderId: string; // 'me' or friend.id
+  senderName: string;
+  senderPhoto: string;
+  recipientId: string; // 'me' or friend.id
+  recipientName: string;
+  prompt: string;
+  transcript?: string;
+  audioDataUrl?: string;
+  durationSec: number; // max 30s per PRD §3.3
+  hasVideoReel?: boolean;
+  slotIndex: number; // Hanging branch slot 0..5 on the 3D Wish Tree
+  createdAt: string;
+}
+
+export type LanternHubMode = 'circle' | 'wish_tree' | 'timeline' | 'capsule' | 'settings';
 
 export type SwipeAxis = 'horizontal' | 'vertical';
 

@@ -1,28 +1,30 @@
-/* Friend Grove — 2026 Light Olive & Warm White Editorial Theme
-   Majority crisp daylight white (#FAFBF8 / #FFFFFF) + Botanical Olive Green (#4F6D3A)
-   + Subtle ceramic 3D elevation shadows */
+/* Friend Grove — Oryzo.ai Dark Studio & 18K Champagne-Brass Theme
+   Matches 3D_medallion_animation & Oryzo.ai studio lighting 1:1:
+   Matte Studio Charcoal (#141818 / #181C1C) · Elevated Slate (#1E2424)
+   18K Champagne Brass (#D6B15E) · Forest Enamel Sage (#52B07A) · Alabaster (#F4F1EA) */
 :root {
-  --background: #FAFBF8;
-  --surface: #FFFFFF;
-  --surface-elevated: #F3F6EE;
-  --surface-hover: #EBF0E4;
-  --foreground: #1C2418;
-  --muted-foreground: #5C6856;
-  --subtle-foreground: #7D8877;
+  --background: #161A1A;
+  --surface: #1E2424;
+  --surface-elevated: #252C2C;
+  --surface-hover: #2C3434;
+  --foreground: #F4F1EA;
+  --muted-foreground: #A0ABA6;
+  --subtle-foreground: #707C77;
 
-  --primary: #4F6D3A;
-  --primary-hover: #3F592D;
-  --primary-soft: #EEF3E8;
-  --primary-foreground: #FFFFFF;
+  --primary: #52B07A;
+  --primary-hover: #63C08A;
+  --primary-soft: rgba(82, 176, 122, 0.14);
+  --primary-foreground: #09130D;
 
-  --accent: #C68B2C;
-  --accent-soft: #FDF5E6;
-  --accent-foreground: #FFFFFF;
+  --accent: #D6B15E;
+  --accent-soft: rgba(214, 177, 94, 0.15);
+  --accent-foreground: #141007;
+  --gold: #D6B15E;
 
-  --destructive: #C84B3C;
-  --border: rgba(34, 48, 26, 0.1);
-  --border-strong: rgba(34, 48, 26, 0.18);
-  --ring: #4F6D3A;
+  --destructive: #E06D5E;
+  --border: rgba(244, 241, 234, 0.09);
+  --border-strong: rgba(214, 177, 94, 0.28);
+  --ring: #D6B15E;
 
   --radius-sm: 10px;
   --radius-md: 16px;
@@ -40,17 +42,14 @@
   --leading-heading: 1.15;
   --leading-body: 1.55;
 
-  /* Soft tactile 3D ceramic elevation */
   --shadow-card:
-    0 1px 2px rgba(28, 36, 24, 0.05),
-    0 8px 20px -8px rgba(28, 36, 24, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 12px 28px -10px rgba(0, 0, 0, 0.65);
   --shadow-orb:
-    0 4px 10px rgba(28, 36, 24, 0.12),
-    0 12px 24px -6px rgba(28, 36, 24, 0.16),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.9);
+    0 6px 16px rgba(0, 0, 0, 0.55),
+    0 16px 32px -6px rgba(0, 0, 0, 0.7),
+    inset 0 1px 1px rgba(255, 236, 185, 0.35);
   --shadow-float:
-    0 2px 6px rgba(28, 36, 24, 0.06),
-    0 14px 32px -10px rgba(28, 36, 24, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 18px 40px -10px rgba(0, 0, 0, 0.82);
 }

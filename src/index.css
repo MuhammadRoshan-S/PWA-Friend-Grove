@@ -4,12 +4,15 @@
 @layer base {
   html, body, #root {
     height: 100%;
+    height: 100dvh;
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: var(--leading-body);
-    background-color: var(--background);
+    background-color: #0F1212;
     color: var(--foreground);
     overscroll-behavior: none;
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -22,6 +25,21 @@
   p {
     text-wrap: pretty;
     max-width: 65ch;
+  }
+}
+
+/* Portrait-only mobile enforcement: blocks mobile/touch & short landscape viewports at 0ms */
+.fg-landscape-blocker {
+  display: none;
+}
+
+@media (orientation: landscape) and (pointer: coarse),
+       (orientation: landscape) and (max-height: 600px) {
+  .fg-portrait-app {
+    display: none !important;
+  }
+  .fg-landscape-blocker {
+    display: flex !important;
   }
 }
 
@@ -60,17 +78,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp Daylight White + Soft Olive Botanical Ambient Ground */
+/* Dark Studio Slate Ground matching 3D_medallion_animation top-left softbox gradient */
 .fg-ground {
   background:
-    radial-gradient(ellipse 80% 45% at 50% 18%, rgba(79, 109, 58, 0.08) 0%, rgba(250, 251, 248, 0) 68%),
-    radial-gradient(ellipse 55% 38% at 85% 88%, rgba(198, 139, 44, 0.06) 0%, rgba(250, 251, 248, 0) 62%),
-    var(--background);
+    radial-gradient(ellipse 80% 48% at 24% 16%, rgba(214, 177, 94, 0.08) 0%, rgba(22, 26, 26, 0) 66%),
+    radial-gradient(ellipse 60% 42% at 82% 86%, rgba(82, 176, 122, 0.06) 0%, rgba(22, 26, 26, 0) 62%),
+    #181C1C;
 }
 
-/* Tactile White Surface Card with Soft 3D Lift */
+/* Tactile Dark Studio Card Surface */
 .fg-surface {
-  background: linear-gradient(180deg, #FFFFFF 0%, #FBFDF9 100%);
+  background: linear-gradient(180deg, rgba(34, 41, 41, 0.92) 0%, rgba(25, 30, 30, 0.95) 100%);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
@@ -79,30 +97,24 @@
 .fg-surface-interactive:hover {
   transform: translateY(-2px);
   border-color: var(--border-strong);
-  box-shadow:
-    0 4px 10px rgba(28, 36, 24, 0.08),
-    0 14px 28px -10px rgba(28, 36, 24, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 1);
 }
 
-/* Tactile Soft-3D Orb Shadow for Friend Medallions, Logo & Circular Icons */
 .fg-3d-orb {
   box-shadow: var(--shadow-orb);
 }
 
 .fg-3d-icon {
   box-shadow:
-    0 2px 5px rgba(28, 36, 24, 0.08),
-    0 6px 14px -4px rgba(28, 36, 24, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Frosted White Floating iOS Dock */
+/* Frosted Dark Studio Floating iOS Dock */
 .fg-dock {
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(20, 24, 24, 0.86);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(34, 48, 26, 0.12);
+  border: 1px solid rgba(244, 241, 234, 0.12);
   box-shadow: var(--shadow-float);
 }
 
@@ -129,7 +141,6 @@
   animation: fgEnter 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Organic Veins */
 .fg-root-path {
   fill: none;
   stroke-linecap: round;
@@ -139,12 +150,12 @@
 .fg-root-pulse {
   fill: none;
   stroke-linecap: round;
-  stroke-dasharray: 5 34;
-  animation: fgRootFlow 3.4s linear infinite;
+  stroke-dasharray: 18 96;
+  animation: fgRootFlow 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 @keyframes fgRootFlow {
-  from { stroke-dashoffset: 78; }
+  from { stroke-dashoffset: 114; }
   to { stroke-dashoffset: 0; }
 }
 
@@ -160,61 +171,6 @@
 .fg-recording-bar {
   animation: fgWave 0.65s ease-in-out infinite;
   transform-origin: center;
-}
-
-/* Pure GPU Shared-Element Transition — zero dark artifacts */
-@keyframes fgCenterSettle {
-  0% {
-    transform: translate(-50%, -50%) scale(2.22);
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-.fg-center-settle {
-  will-change: transform;
-  animation: fgCenterSettle 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes fgVeinDraw {
-  0% {
-    stroke-dashoffset: 1;
-    opacity: 0;
-  }
-  12% {
-    opacity: 0.85;
-  }
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.85;
-  }
-}
-
-.fg-vein-draw {
-  fill: none;
-  stroke-linecap: round;
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  opacity: 0;
-  animation: fgVeinDraw 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes fgTipBloom {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.84);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-.fg-tip-bloom {
-  opacity: 0;
-  will-change: transform, opacity;
-  animation: fgTipBloom 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes fgChromeReveal {
@@ -233,18 +189,100 @@
   animation: fgChromeReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fg-enter, .fg-root-pulse, .fg-recording-bar, .fg-center-settle, .fg-vein-draw, .fg-tip-bloom, .fg-chrome-reveal {
-    animation: none !important;
+/* Pure Photographic Branch Lighting (Spotlight ON vs Shadowed OFF — Zero Paint or Outer Glow Cloud) */
+@keyframes fgBranchSettle {
+  0% {
+    opacity: 0;
   }
-  .fg-vein-draw {
-    stroke-dashoffset: 0;
-    opacity: 0.85;
-  }
-  .fg-tip-bloom, .fg-chrome-reveal {
+  100% {
     opacity: 1;
   }
-  .fg-track-smooth, .fg-surface {
-    transition: none !important;
+}
+
+.fg-branch-glow-steady {
+  opacity: 1;
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fg-branch-ignite {
+  animation: fgBranchSettle 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.fg-branch-dim-dormant {
+  opacity: 1;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Tactile Hanging Wish Medallion gentle pendulum sway */
+@keyframes fgWishSway {
+  0%, 100% {
+    transform: rotate(-1.8deg);
+  }
+  50% {
+    transform: rotate(1.8deg);
+  }
+}
+
+.fg-wish-sway {
+  transform-origin: 50% -10px;
+  animation: fgWishSway 4.8s ease-in-out infinite;
+}
+
+/* Soft ambient breathing halo beneath the 3D Heritage Lantern Hub */
+@keyframes fgLanternBreathe {
+  0%, 100% {
+    opacity: 0.62;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.94;
+    transform: scale(1.06);
+  }
+}
+
+.fg-lantern-breathe {
+  animation: fgLanternBreathe 3.2s ease-in-out infinite;
+}
+
+/* Compact GPU-only golden orbital loader for sanctuary transitions & Wish Tree stage */
+@keyframes fgLoaderSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fgLoaderPulse {
+  0%, 100% {
+    opacity: 0.58;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.fg-loader-spin {
+  animation: fgLoaderSpin 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.fg-loader-spin-rev {
+  animation: fgLoaderSpin 2.4s linear infinite reverse;
+}
+
+.fg-loader-pulse {
+  animation: fgLoaderPulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-wish-sway,
+  .fg-lantern-breathe,
+  .fg-loader-spin,
+  .fg-loader-spin-rev,
+  .fg-loader-pulse {
+    animation: none;
   }
 }
