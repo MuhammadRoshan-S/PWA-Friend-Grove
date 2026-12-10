@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Cake, CalendarHeart, Film, Play, Plus, Sparkles } from 'lucide-react';
+import { Cake, CalendarHeart, Sparkles } from 'lucide-react';
 import type { DeviceIdentity, Friend, VoiceWish } from '../types';
-import { daysUntilAnnualDate } from '../lib/dates';
+import { daysUntilAnnualDate, daysUntilRealAnniversary } from '../lib/dates';
 import {
   WISH_TREE_BACK_SLOTS,
   WISH_TREE_FRONT_SLOTS,
@@ -36,7 +36,7 @@ export interface WishTreeViewProps {
   identity: DeviceIdentity;
   friends: Friend[];
   wishes: VoiceWish[];
-  onSaveWish: (wish: VoiceWish) => void;
+  onSaveWish: (wish: VoiceWish, mediaFile?: Blob) => void | Promise<void>;
   onDeleteWish: (id: string) => void;
   onModalStateChange?: (open: boolean) => void;
   onToast: (msg: string) => void;
@@ -47,9 +47,8 @@ interface TreePerson {
   friendId: string;
   name: string;
   photo: string;
-  occasion?: 'birthday' | 'anniversary';
-  daysAway?: number;
-  wish?: VoiceWish;
+  occasion: 'birthday' | 'anniversary';
+  daysAway: number;
   subLabel: string;
 }
 
@@ -61,14 +60,7 @@ interface ActiveWishCoinFlip {
   preselectFriendId?: string;
 }
 
-type TreeFilterMode = 'all' | 'upcoming' | 'wishes';
-
-function formatSec(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const mins = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${mins}:${String(rem).padStart(2, '0')}`;
-}
+type TreeFilterMode = 'all' | 'birthday' | 'anniversary';
 
 function modInt(n: number, m: number): number {
   return ((n % m) + m) % m;
@@ -161,16 +153,16 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Deduplicated friend entries: upcoming birthdays & friendversaries (15 days) + received wishes
+  // Strictly include ONLY friends with a birthday or 1+ year friendversary coming up within 15 days
   const unifiedPeople = useMemo<TreePerson[]>(() => {
-    const byKey = new Map<string, TreePerson>();
+    const list: TreePerson[] = [];
 
     for (const f of friends) {
       if (!f.name?.trim()) continue;
       const bDays = daysUntilAnnualDate(f.birthday);
-      const aDays = daysUntilAnnualDate(f.anniversary);
-      if (bDays <= 15) {
-        byKey.set(f.id, {
+      const aDays = daysUntilRealAnniversary(f.anniversary);
+      if (bDays >= 0 && bDays <= 15) {
+        list.push({
           id: `person_${f.id}`,
           friendId: f.id,
           name: f.name,
@@ -179,8 +171,8 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
           daysAway: bDays,
           subLabel: bDays === 0 ? 'Today!' : `${bDays}d`,
         });
-      } else if (aDays <= 15) {
-        byKey.set(f.id, {
+      } else if (aDays >= 0 && aDays <= 15) {
+        list.push({
           id: `person_${f.id}`,
           friendId: f.id,
           name: f.name,
@@ -192,44 +184,25 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
       }
     }
 
-    for (const w of wishes) {
-      const existing =
-        byKey.get(w.senderId) ||
-        Array.from(byKey.values()).find(
-          (p) => p.name.toLowerCase() === w.senderName.toLowerCase()
-        );
-      if (existing) {
-        if (!existing.wish) existing.wish = w;
-      } else {
-        byKey.set(w.senderId || w.id, {
-          id: `wish_${w.id}`,
-          friendId: w.senderId,
-          name: w.senderName,
-          photo: w.senderPhoto,
-          wish: w,
-          subLabel: w.hasVideoReel ? 'Reel' : formatSec(w.durationSec),
-        });
-      }
-    }
+    return list.sort((a, b) => a.daysAway - b.daysAway);
+  }, [friends]);
 
-    return Array.from(byKey.values()).sort((a, b) => {
-      const da = a.daysAway ?? 999;
-      const db = b.daysAway ?? 999;
-      return da - db;
-    });
-  }, [friends, wishes]);
-
-  const upcomingCount = useMemo(
-    () => unifiedPeople.filter((p) => p.occasion !== undefined).length,
+  const upcomingCount = unifiedPeople.length;
+  const birthdayCount = useMemo(
+    () => unifiedPeople.filter((p) => p.occasion === 'birthday').length,
+    [unifiedPeople]
+  );
+  const anniversaryCount = useMemo(
+    () => unifiedPeople.filter((p) => p.occasion === 'anniversary').length,
     [unifiedPeople]
   );
 
   const filteredPeople = useMemo(() => {
-    if (filterMode === 'upcoming') {
-      return unifiedPeople.filter((p) => p.occasion !== undefined);
+    if (filterMode === 'birthday') {
+      return unifiedPeople.filter((p) => p.occasion === 'birthday');
     }
-    if (filterMode === 'wishes') {
-      return unifiedPeople.filter((p) => Boolean(p.wish));
+    if (filterMode === 'anniversary') {
+      return unifiedPeople.filter((p) => p.occasion === 'anniversary');
     }
     return unifiedPeople;
   }, [filterMode, unifiedPeople]);
@@ -723,16 +696,6 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
     wakeMomentumRef.current();
   };
 
-  // Launch 3D coin flip from "+ SEND WISH" button (lifts straight off the first open branch coin!)
-  const handleSendWishHeaderClick = () => {
-    const firstEmptyIdx = sidePeople.findIndex((p) => p === null);
-    const targetSlot = firstEmptyIdx >= 0 ? firstEmptyIdx : 0;
-    const firstUpcoming = unifiedPeople.find((p) => p.occasion !== undefined);
-    launchCoinFlip(targetSlot, 'recorder', {
-      preselectFriendId: firstUpcoming?.friendId,
-    });
-  };
-
   return (
     <section
       ref={sectionRef}
@@ -827,19 +790,11 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         if (treeDragRef.current.moved) return;
-                        if (person.wish && person.occasion === undefined) {
-                          launchCoinFlip(idx, 'player', { wish: person.wish });
-                        } else {
-                          launchCoinFlip(idx, 'recorder', {
-                            preselectFriendId: person.friendId,
-                          });
-                        }
+                        launchCoinFlip(idx, 'recorder', {
+                          preselectFriendId: person.friendId,
+                        });
                       }}
-                      aria-label={
-                        person.occasion
-                          ? `Flip coin to send voice wish to ${person.name} (${person.subLabel})`
-                          : `Flip coin to play voice wish from ${person.name}`
-                      }
+                      aria-label={`Flip coin to send wish to ${person.name} (${person.subLabel})`}
                       className={`relative w-full h-full rounded-full overflow-hidden cursor-pointer focus-visible:outline-none ${
                         isFlyingThisCoin ? 'opacity-0 pointer-events-none' : 'opacity-100'
                       }`}
@@ -864,16 +819,20 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
                       />
                     </button>
                   ) : (
-                    /* Empty forged "+" coin clickable target (transparent so video's real forged "+" coin shows cleanly) */
+                    /* Empty forged medallion: never opens a wish popup for non-upcoming friends */
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         if (treeDragRef.current.moved) return;
-                        launchCoinFlip(idx, 'recorder');
+                        onToast(
+                          upcomingCount === 0
+                            ? 'No birthdays or friendversaries in the next 15 days'
+                            : 'Tap a friend medallion on the tree to send them a wish'
+                        );
                       }}
-                      aria-label={`Flip coin to place a wish on ${slot.label} brass medallion`}
-                      className={`relative w-full h-full rounded-full transition-colors duration-200 hover:bg-[#FFE08A]/12 cursor-pointer focus-visible:outline-none ${
+                      aria-label={`Empty ${slot.label} brass medallion`}
+                      className={`relative w-full h-full rounded-full transition-colors duration-200 hover:bg-[#FFE08A]/10 cursor-pointer focus-visible:outline-none ${
                         isFlyingThisCoin ? 'opacity-0 pointer-events-none' : 'opacity-100'
                       }`}
                     />
@@ -914,16 +873,12 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
                         />
                       )}
 
-                      {/* Tiny birthday / friendversary / voice play rim emblem */}
+                      {/* Tiny birthday / friendversary rim emblem */}
                       <span className="absolute -bottom-[2%] -right-[2%] z-20 w-4 h-4 rounded-full bg-gradient-to-b from-[#FFE08A] to-[#B98528] text-[#141007] flex items-center justify-center shadow ring-[1.5px] ring-[#121616]">
                         {person.occasion === 'birthday' ? (
                           <Cake className="w-2.5 h-2.5" />
-                        ) : person.occasion === 'anniversary' ? (
-                          <CalendarHeart className="w-2.5 h-2.5" />
-                        ) : person.wish?.hasVideoReel ? (
-                          <Film className="w-2 h-2" />
                         ) : (
-                          <Play className="w-2 h-2 fill-current ml-0.5" />
+                          <CalendarHeart className="w-2.5 h-2.5" />
                         )}
                       </span>
 
@@ -975,55 +930,72 @@ export const WishTreeView: React.FC<WishTreeViewProps> = ({
             {upcomingCount > 0 ? `${upcomingCount} IN 15 DAYS` : 'WISH TREE'}
           </span>
         </div>
-
-        <button
-          type="button"
-          onClick={handleSendWishHeaderClick}
-          className="h-7 px-3 rounded-full bg-gradient-to-r from-[#E5C472] to-[#C69B3D] text-[#141007] font-bold text-[10px] uppercase tracking-[0.1em] flex items-center gap-1 shadow-[0_4px_16px_rgba(214,177,94,0.38)] hover:brightness-105 active:scale-95 transition cursor-pointer shrink-0"
-        >
-          <Plus className="w-3 h-3 stroke-[2.6]" />
-          <span>SEND WISH</span>
-        </button>
       </header>
 
       {/* Horizontally Scrollable Brass-Coin Strip (Tap any friend to smoothly spin the golden tree to their side!) */}
       <div className="relative z-20 px-4 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar">
-        <button
-          type="button"
-          onClick={() => {
-            setFilterMode('all');
-            setFocusedPersonId(null);
-            spinTargetRef.current = { active: true, targetDeg: 0 };
-            wakeMomentumRef.current();
-          }}
-          className={`shrink-0 h-8 px-2.5 rounded-full text-[10px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-            filterMode === 'all' && !focusedPersonId
-              ? 'bg-[#262319]/95 border border-[#FFE08A]/80 text-[#FFE59C]'
-              : 'bg-[#171C1C]/85 border border-white/12 text-[#B2BDB8]'
-          }`}
-        >
-          <Sparkles className="w-3 h-3 text-[#E5C472]" />
-          <span>All</span>
-        </button>
-
-        {upcomingCount > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              setFilterMode((m) => (m === 'upcoming' ? 'all' : 'upcoming'));
-              setFocusedPersonId(null);
-              spinTargetRef.current = { active: true, targetDeg: 0 };
-              wakeMomentumRef.current();
-            }}
-            className={`shrink-0 h-8 px-2.5 rounded-full text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-              filterMode === 'upcoming'
-                ? 'bg-[#2B2214]/95 border border-[#F5B041] text-[#FFE59C]'
-                : 'bg-[#171C1C]/85 border border-[#F5B041]/35 text-[#F4D28A]'
-            }`}
-          >
-            <Cake className="w-3 h-3 text-[#F5B041]" />
-            <span>15d ({upcomingCount})</span>
-          </button>
+        {upcomingCount === 0 ? (
+          <span className="shrink-0 h-8 px-3 rounded-full bg-[#171C1C]/85 border border-white/10 text-[10px] font-medium text-[#9BA7A2] flex items-center gap-1.5">
+            <span>No birthdays or friendversaries in 15 days</span>
+          </span>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setFilterMode('all');
+                setFocusedPersonId(null);
+                spinTargetRef.current = { active: true, targetDeg: 0 };
+                wakeMomentumRef.current();
+              }}
+              className={`shrink-0 h-8 px-2.5 rounded-full text-[10px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                filterMode === 'all' && !focusedPersonId
+                  ? 'bg-[#262319]/95 border border-[#FFE08A]/80 text-[#FFE59C]'
+                  : 'bg-[#171C1C]/85 border border-white/12 text-[#B2BDB8]'
+              }`}
+            >
+              <Sparkles className="w-3 h-3 text-[#E5C472]" />
+              <span>All</span>
+            </button>
+            {birthdayCount > 0 && anniversaryCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterMode((m) => (m === 'birthday' ? 'all' : 'birthday'));
+                    setFocusedPersonId(null);
+                    spinTargetRef.current = { active: true, targetDeg: 0 };
+                    wakeMomentumRef.current();
+                  }}
+                  className={`shrink-0 h-8 px-2.5 rounded-full text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                    filterMode === 'birthday'
+                      ? 'bg-[#2B2214]/95 border border-[#F5B041] text-[#FFE59C]'
+                      : 'bg-[#171C1C]/85 border border-[#F5B041]/35 text-[#F4D28A]'
+                  }`}
+                >
+                  <Cake className="w-3 h-3 text-[#F5B041]" />
+                  <span>Birthdays ({birthdayCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterMode((m) => (m === 'anniversary' ? 'all' : 'anniversary'));
+                    setFocusedPersonId(null);
+                    spinTargetRef.current = { active: true, targetDeg: 0 };
+                    wakeMomentumRef.current();
+                  }}
+                  className={`shrink-0 h-8 px-2.5 rounded-full text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                    filterMode === 'anniversary'
+                      ? 'bg-[#2B2214]/95 border border-[#F5B041] text-[#FFE59C]'
+                      : 'bg-[#171C1C]/85 border border-[#F5B041]/35 text-[#F4D28A]'
+                  }`}
+                >
+                  <CalendarHeart className="w-3 h-3 text-[#F5B041]" />
+                  <span>Anniv ({anniversaryCount})</span>
+                </button>
+              </>
+            )}
+          </>
         )}
 
         {filteredPeople.map((person, idx) => {

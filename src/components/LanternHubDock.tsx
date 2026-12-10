@@ -13,8 +13,9 @@ export interface LanternModeSpec {
 }
 
 export const LANTERN_MODES: readonly LanternModeSpec[] = [
-  { id: 'circle', label: 'My Circle', shortLabel: 'My Circle', tagline: '8 Inner Friends' },
-  { id: 'wish_tree', label: 'Wish Tree', shortLabel: 'Wish Tree', tagline: 'Voice Wishes & Reels' },
+  { id: 'circle', label: 'My Circle', shortLabel: 'Circle', tagline: '8 Inner Friends' },
+  { id: 'wish_tree', label: 'Wish Tree', shortLabel: 'Wishes', tagline: 'Voice Wishes & Reels' },
+  { id: 'gifting', label: 'Gifting', shortLabel: 'Gifting', tagline: 'All-India Gifts' },
   { id: 'timeline', label: 'Timeline', shortLabel: 'Timeline', tagline: 'Saved Memories' },
   { id: 'capsule', label: 'Capsule', shortLabel: 'Capsule', tagline: 'Future Vault' },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', tagline: 'Privacy & Passes' },
@@ -63,13 +64,14 @@ function haptic(ms: number) {
   }
 }
 
-// Exact Bezier-calibrated curved arc layout for the 5 mode labels right above path M 16 108 Q 180 4 344 108
+// Exact Bezier-calibrated curved arc layout for the 6 mode labels right above path M 16 108 Q 180 4 344 108
 const ARC_POSITIONS = [
-  { xPct: 11.5, yPx: 68, rotDeg: -24, t: 0.10 },
-  { xPct: 29.5, yPx: 44, rotDeg: -12, t: 0.30 },
-  { xPct: 50.0, yPx: 35, rotDeg: 0,   t: 0.50 },
-  { xPct: 70.5, yPx: 44, rotDeg: 12,  t: 0.70 },
-  { xPct: 88.5, yPx: 68, rotDeg: 24,  t: 0.90 },
+  { xPct: 11.7, yPx: 72, rotDeg: -25, t: 0.08 },
+  { xPct: 27.2, yPx: 48, rotDeg: -15, t: 0.25 },
+  { xPct: 42.2, yPx: 37, rotDeg: -5,  t: 0.415 },
+  { xPct: 57.8, yPx: 37, rotDeg: 5,   t: 0.585 },
+  { xPct: 72.8, yPx: 48, rotDeg: 15,  t: 0.75 },
+  { xPct: 88.3, yPx: 72, rotDeg: 25,  t: 0.92 },
 ] as const;
 
 function arcPointAt(t: number): { x: number; y: number } {
@@ -542,7 +544,7 @@ export const LanternHubDock: React.FC<LanternHubDockProps> = ({
             })()}
           </svg>
 
-          {/* 5 Mode Labels Positioned Along the Golden Semi-Circle Curve */}
+          {/* 6 Mode Labels Positioned Along the Golden Semi-Circle Curve */}
           {LANTERN_MODES.map((m, idx) => {
             const pos = ARC_POSITIONS[idx];
             const isSelected = m.id === activeMode;
@@ -553,17 +555,17 @@ export const LanternHubDock: React.FC<LanternHubDockProps> = ({
                   left: `${pos.xPct}%`,
                   top: `${pos.yPx}px`,
                   transform: `translate(-50%, -50%) rotate(${pos.rotDeg}deg) scale(${
-                    isSelected ? 1.08 : 0.94
+                    isSelected ? 1.06 : 0.92
                   })`,
                 }}
                 className="pointer-events-none absolute transition-all duration-200 whitespace-nowrap"
               >
                 {isSelected ? (
-                  <span className="inline-block px-3 py-1 rounded-full bg-gradient-to-b from-[#FFE59C] via-[#E5BE63] to-[#C29335] text-[#141007] text-[10.5px] font-bold uppercase tracking-[0.11em] shadow-[0_0_22px_rgba(245,190,78,0.78),0_4px_12px_rgba(0,0,0,0.65)]">
+                  <span className="inline-block px-2.5 py-1 rounded-full bg-gradient-to-b from-[#FFE59C] via-[#E5BE63] to-[#C29335] text-[#141007] text-[9.5px] font-bold uppercase tracking-[0.1em] shadow-[0_0_22px_rgba(245,190,78,0.78),0_4px_12px_rgba(0,0,0,0.65)]">
                     {m.shortLabel}
                   </span>
                 ) : (
-                  <span className="inline-block px-1.5 py-0.5 text-[10.5px] font-medium tracking-[0.04em] text-[#D7CEB7]/85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                  <span className="inline-block px-1 py-0.5 text-[9.5px] font-medium tracking-[0.03em] text-[#D7CEB7]/85 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
                     {m.shortLabel}
                   </span>
                 )}

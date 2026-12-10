@@ -5,8 +5,10 @@ export interface DeviceIdentity {
   age?: number;
   avatarUrl?: string;
   publicKeyJwk: JsonWebKey;
+  passkeyCredentialId?: string;
+  passkeyCreatedAt?: string;
+  passkeyRpId?: string;
   createdAt: string;
-  primaryFriendId: string | null;
   mutualVisibility: 'hidden' | 'mutuals_only';
   hasStarted: boolean;
 }
@@ -21,16 +23,18 @@ export interface Friend {
   id: string;
   name: string;
   photo: string;
+  customPhoto?: boolean; // True when user explicitly overrides a synced friend's profile picture locally
   birthday: string; // YYYY-MM-DD
   anniversary: string; // YYYY-MM-DD
   joined: boolean;
-  isPrimary: boolean;
   slotIndex?: number; // Explicit branch slot (0..7 inner circle, 0..15 inside a cluster)
   clusterId?: string; // undefined = Inner 8-branch Circle; 'cluster-0'..'cluster-3' = outer group cluster
   invitedAt?: string;
   cluster?: string;
   note?: string;
 }
+
+export type MessageDeliveryStatus = 'queued' | 'sent' | 'delivered' | 'read';
 
 export interface ChatMessage {
   id: string;
@@ -39,41 +43,17 @@ export interface ChatMessage {
   text?: string;
   mediaType?: 'image' | 'video' | 'audio';
   mediaDataUrl?: string;
+  mediaMimeType?: string;
   s3ObjectKey?: string;
   encryptedIv?: string;
   durationSec?: number;
   createdAt: string;
-}
-
-export interface GiftItem {
-  id: string;
-  name: string;
-  description: string;
-  basePriceInr: number;
-  icon: string;
-  tag: string;
-}
-
-export interface GiftVenue {
-  id: string;
-  label: string;
-  travelAddonInr: number;
-  setupNote: string;
-}
-
-export interface GiftOrder {
-  id: string;
-  friendId: string;
-  friendName: string;
-  giftId: string;
-  giftName: string;
-  giftIcon: string;
-  venueLabel: string;
-  deliveryDate: string;
-  note: string;
-  totalInr: number;
-  status: 'scheduled' | 'preparing' | 'delivered';
-  createdAt: string;
+  deliveryStatus?: MessageDeliveryStatus;
+  deliveredAt?: string;
+  readAt?: string;
+  isWhisper?: boolean;
+  whisperRevealed?: boolean;
+  reaction?: string;
 }
 
 export interface TimeCapsule {
@@ -96,20 +76,84 @@ export interface VoiceWish {
   recipientName: string;
   prompt: string;
   transcript?: string;
+  mediaType?: 'audio' | 'video' | 'image';
   audioDataUrl?: string;
-  durationSec: number; // max 30s per PRD §3.3
+  mediaDataUrl?: string;
+  mediaSizeBytes?: number;
+  s3ObjectKey?: string;
+  encryptedIv?: string;
+  mediaMimeType?: string;
+  durationSec: number;
   hasVideoReel?: boolean;
-  slotIndex: number; // Hanging branch slot 0..5 on the 3D Wish Tree
+  scheduledFor?: string; // Optional ISO timestamp for scheduled birthday delivery
+  slotIndex: number; // Hanging branch slot 0..6 on the 3D Wish Tree
   createdAt: string;
 }
 
-export type LanternHubMode = 'circle' | 'wish_tree' | 'timeline' | 'capsule' | 'settings';
+export type GiftAddressMode = 'partner_call' | 'provided';
 
-export type SwipeAxis = 'horizontal' | 'vertical';
-
-export interface PwaPageMeta {
-  index: number;
-  route: string;
-  shortLabel: string;
-  title: string;
+export interface GiftDeliveryAddress {
+  line1: string;
+  landmark?: string;
+  city: string;
+  state: string;
+  pincode: string;
 }
+
+export type GiftOrderStatus =
+  | 'booked'
+  | 'partner_calling'
+  | 'confirmed'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
+
+export interface GiftPreset {
+  id: string;
+  sku: string;
+  title: string;
+  shortTitle: string;
+  priceInr: number;
+  popular?: boolean;
+  tagline: string;
+  contents: string[];
+  imageUrl: string;
+  deliveryWindow: string;
+}
+
+export interface GiftOrder {
+  id: string;
+  senderId: string;
+  senderName: string;
+  recipientFriendId?: string;
+  recipientName: string;
+  recipientPhone: string;
+  deliveryDate: string; // YYYY-MM-DD
+  deliverySlot?: string;
+  addressMode: GiftAddressMode;
+  deliveryAddress?: GiftDeliveryAddress;
+  giftNote?: string;
+  presetId: string;
+  presetSku: string;
+  presetTitle: string;
+  presetImageUrl: string;
+  amountInr: number;
+  currency: 'INR';
+  provider: string;
+  providerOrderId: string;
+  paymentProvider: 'razorpay_demo' | 'razorpay';
+  paymentId: string;
+  paymentMethod?: 'upi' | 'card' | 'netbanking';
+  status: GiftOrderStatus;
+  partnerNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LanternHubMode =
+  | 'circle'
+  | 'wish_tree'
+  | 'gifting'
+  | 'timeline'
+  | 'capsule'
+  | 'settings';

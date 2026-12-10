@@ -1,14 +1,26 @@
 # Dependencies
 node_modules/
+server/node_modules/
 
-# Production build
+# Production builds & TS caches
 dist/
 dev-dist/
+server/dist/
+*.tsbuildinfo
+
+# Local dev runtime data
+server/data/
 
 # Environment variables
 .env
 .env.local
 .env.*.local
+server/.env
+server/.env.local
+
+# 3D authoring source & backup files (stored outside repo in design-assets/)
+*.blend
+*.blend1
 
 # Logs & Editor files
 npm-debug.log*

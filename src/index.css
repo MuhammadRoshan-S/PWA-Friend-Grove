@@ -1,10 +1,24 @@
 @import "tailwindcss";
 @import "../.superdesign/design_iterations/theme_1.css";
 
+/* Unify ALL typography (headings, body, captions, timers) to sleek Plus Jakarta Sans ("Held by Real Bonds*" style) */
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --font-serif: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --font-mono: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+}
+
 @layer base {
-  html, body, #root {
+  html {
+    color-scheme: dark;
+  }
+
+  html, body {
+    width: 100%;
     height: 100%;
-    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: var(--leading-body);
@@ -18,7 +32,47 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  #root {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* Guarantee mobile text inputs ALWAYS allow native touch focus & keyboard entry even inside select-none views! */
+  button,
+  input,
+  textarea,
+  select {
+    font-family: var(--font-sans);
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text !important;
+    -webkit-user-select: text !important;
+    -webkit-touch-callout: default !important;
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing any mobile text input */
+  @media (pointer: coarse) {
+    input[type="text"],
+    input[type="search"],
+    input[type="email"],
+    input[type="tel"],
+    input[type="date"],
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+
   h1, h2, h3 {
+    font-family: var(--font-sans);
+    letter-spacing: -0.03em;
     text-wrap: balance;
   }
 
@@ -28,41 +82,50 @@
   }
 }
 
-/* Portrait-only mobile enforcement: blocks mobile/touch & short landscape viewports at 0ms */
+/* Portrait-only mobile enforcement driven strictly by true physical orientation (.fg-is-landscape in App.tsx)
+   so opening an Android/iOS virtual keyboard in upright portrait NEVER hides the app or corrupts modals! */
 .fg-landscape-blocker {
   display: none;
 }
 
-@media (orientation: landscape) and (pointer: coarse),
-       (orientation: landscape) and (max-height: 600px) {
-  .fg-portrait-app {
-    display: none !important;
-  }
-  .fg-landscape-blocker {
-    display: flex !important;
-  }
+html.fg-is-landscape .fg-portrait-app {
+  display: none !important;
 }
 
+html.fg-is-landscape .fg-landscape-blocker {
+  display: flex !important;
+}
+
+/* Signature "Held by Real Bonds*" bold architectural display typography across all headings */
 .fg-serif {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  letter-spacing: -0.032em;
   font-optical-sizing: auto;
 }
 
 .fg-display {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-optical-sizing: auto;
   font-size: var(--text-display);
-  line-height: var(--leading-display);
-  letter-spacing: -0.025em;
-  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  font-weight: 700;
 }
 
 .fg-heading {
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-optical-sizing: auto;
   font-size: var(--text-heading);
-  line-height: var(--leading-heading);
-  letter-spacing: -0.02em;
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+}
+
+/* Keep timers, dates & numeric labels rock-steady in Plus Jakarta Sans */
+.font-mono {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
@@ -173,6 +236,54 @@
   transform-origin: center;
 }
 
+@keyframes fgWhisperShimmer {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 180% 0;
+  }
+}
+
+.fg-whisper-veil {
+  background: linear-gradient(
+    112deg,
+    rgba(214, 177, 94, 0.1) 18%,
+    rgba(244, 216, 138, 0.28) 48%,
+    rgba(214, 177, 94, 0.1) 78%
+  );
+  background-size: 220% 100%;
+  animation: fgWhisperShimmer 2.8s ease-in-out infinite;
+}
+
+@keyframes fgMedallionSheen {
+  0%, 72% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  82% {
+    opacity: 0.65;
+  }
+  94% {
+    transform: translateX(140%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(140%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.fg-medallion-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 245, 208, 0.42) 50%,
+    transparent 100%
+  );
+  animation: fgMedallionSheen 5.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
 @keyframes fgChromeReveal {
   from {
     opacity: 0;
@@ -277,12 +388,45 @@
   animation: fgLoaderPulse 1.8s ease-in-out infinite;
 }
 
+/* Expanding molten-gold ripple ring when pressing Play on Timeline */
+@keyframes fgPlayRipple {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.92);
+  }
+}
+
+.fg-play-ripple {
+  animation: fgPlayRipple 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fgSparkleTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+}
+
+.fg-sparkle-twinkle {
+  animation: fgSparkleTwinkle 2.1s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fg-wish-sway,
   .fg-lantern-breathe,
   .fg-loader-spin,
   .fg-loader-spin-rev,
-  .fg-loader-pulse {
+  .fg-loader-pulse,
+  .fg-play-ripple,
+  .fg-sparkle-twinkle {
     animation: none;
   }
 }

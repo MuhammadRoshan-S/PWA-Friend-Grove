@@ -4,10 +4,21 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev-all.mjs",
+    "demo": "node scripts/demo-all.mjs",
+    "demo:fresh": "npm run build && npm run demo",
+    "dev:web": "vite",
+    "dev:server": "npm --prefix server run dev",
+    "install:server": "npm --prefix server install",
     "build": "tsc -b && vite build",
+    "build:server": "npm --prefix server run build",
+    "build:all": "npm run build && npm run build:server",
+    "start:server": "npm --prefix server run start",
+    "test:server": "npm --prefix server test",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "typecheck:server": "npm --prefix server run typecheck",
+    "typecheck:all": "npm run typecheck && npm run typecheck:server"
   },
   "dependencies": {
     "gsap": "^3.15.1",

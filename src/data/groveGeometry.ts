@@ -216,22 +216,6 @@ export const BUDDED_COIN_SLOTS: readonly BuddedCoinSlotSpec[] = [
   },
 ] as const;
 
-/** Build a smooth quadratic-midpoint SVG path string from traced branch stem points */
-export function buildSmoothBranchSvgPath(
-  pts: ReadonlyArray<readonly [number, number]>
-): string {
-  if (pts.length < 2) return '';
-  let d = `M ${pts[0][0]} ${pts[0][1]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const mx = ((pts[i][0] + pts[i + 1][0]) / 2).toFixed(1);
-    const my = ((pts[i][1] + pts[i + 1][1]) / 2).toFixed(1);
-    d += ` Q ${pts[i][0]} ${pts[i][1]} ${mx} ${my}`;
-  }
-  const last = pts[pts.length - 1];
-  d += ` L ${last[0]} ${last[1]}`;
-  return d;
-}
-
 /**
  * Deterministically maps Inner Circle friends (where clusterId is unset) onto the 8 branch slots:
  * 1) Friends with an explicit valid `slotIndex` (0..7) stay pinned to their exact branch.
@@ -320,17 +304,17 @@ export interface ClusterCornerSlotSpec {
 
 export const CLUSTER_CORNER_SLOTS: readonly ClusterCornerSlotSpec[] = [
   {
-    cornerIndex: 0, // Top-Left (cleanly above Invite pill)
+    cornerIndex: 0, // Top-Left (cleanly below top FRIEND GROVE header & above Invite pill)
     xPct: 14.5,
-    yPct: 13.8,
+    yPct: 15.6,
     diamPct: 16.6,
     enterOffsetX: -74,
     enterOffsetY: -54,
   },
   {
-    cornerIndex: 1, // Top-Right (cleanly above Ananya pill)
+    cornerIndex: 1, // Top-Right (cleanly below top 3D Messenger icon & above Ananya pill)
     xPct: 85.5,
-    yPct: 13.8,
+    yPct: 15.6,
     diamPct: 16.6,
     enterOffsetX: 74,
     enterOffsetY: -54,

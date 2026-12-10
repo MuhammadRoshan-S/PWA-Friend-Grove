@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ClusterGroup, DeviceIdentity, Friend } from '../types';
+import { createServerInviteCode, joinBackendSession } from '../lib/apiClient';
 import { daysUntilAnnualDate } from '../lib/dates';
 import {
   CENTER_MEDALLION_STUDIO_PNG,
@@ -52,8 +53,8 @@ export interface ClusterMedallionStage3DProps {
   onSaveCluster: (cluster: ClusterGroup) => void;
   onSaveFriend: (friend: Friend) => void;
   onDeleteFriend: (id: string) => void;
-  onBookGift: (friendId: string) => void;
   onOpenChat: (friendId: string) => void;
+  onOpenGifting?: (friendId: string) => void;
   onToast: (msg: string) => void;
   onExitComplete: () => void;
 }
@@ -137,8 +138,8 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
   onSaveCluster,
   onSaveFriend,
   onDeleteFriend,
-  onBookGift,
   onOpenChat,
+  onOpenGifting,
   onToast,
   onExitComplete,
 }) => {
@@ -270,7 +271,7 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
     const syncContainRect = () => {
       const sw = rootEl.clientWidth;
       const sh = rootEl.clientHeight;
-      if (sw <= 0 || sh <= 0) return;
+      if (sw < 200 || sh < 340) return;
       const scale = Math.min(sw / 1080, sh / 1920);
       overlay.style.width = `${(1080 * scale).toFixed(1)}px`;
       overlay.style.height = `${(1920 * scale).toFixed(1)}px`;
@@ -664,39 +665,109 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
     });
   };
 
+  const closeRenameSheet = () => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setRenameOpen(false);
+    window.scrollTo(0, 0);
+  };
+
   const handleRenameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur?.();
     const trimmed = clusterNameDraft.trim();
     onSaveCluster({ ...cluster, name: trimmed });
     setRenameOpen(false);
+    window.scrollTo(0, 0);
     onToast(trimmed ? `Named circle "${trimmed}"` : 'Cleared circle name');
   };
 
-  const buildClusterInviteText = () => {
-    const sender =
-      identity.displayName && identity.displayName !== 'You' ? identity.displayName : 'Roshan';
+  const clusterInviteCodeRef = useRef<string | null>(null);
+
+  const ensureClusterInviteCode = useCallback(async (): Promise<string | null> => {
+    if (clusterInviteCodeRef.current) return clusterInviteCodeRef.current;
+    try {
+      await joinBackendSession(identity);
+      const firstEmptyIdx = orderedSlots.findIndex((f) => !f);
+      const created = await createServerInviteCode({
+        slotIndex: firstEmptyIdx >= 0 ? firstEmptyIdx : undefined,
+        clusterId: cluster.id,
+        clusterName: isNamed ? cluster.name.trim() : undefined,
+      });
+      clusterInviteCodeRef.current = created.code;
+      return created.code;
+    } catch {
+      return null;
+    }
+  }, [identity, orderedSlots, cluster.id, cluster.name, isNamed]);
+
+  useEffect(() => {
+    if (!renameOpen) {
+      clusterInviteCodeRef.current = null;
+      return;
+    }
+    void ensureClusterInviteCode();
+  }, [renameOpen, ensureClusterInviteCode]);
+
+  const formatClusterInviteText = (code: string) => {
+    const sender = (
+      identity.displayName && identity.displayName !== 'You' ? identity.displayName : 'Friend'
+    ).trim();
     const circleLabel = isNamed ? `${cluster.name.trim()} circle` : 'Friend Grove circle';
-    const code = `FGR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const url = `${window.location.origin}/?join=${code}&circle=${encodeURIComponent(circleLabel)}`;
-    return `${sender} invites you to his ${circleLabel} on Friend Grove — accept by clicking this link: ${url}`;
+    const params = new URLSearchParams({
+      join: code,
+      from: sender,
+      circle: circleLabel,
+    });
+    const url = `${window.location.origin}/?${params.toString()}`;
+    return `${sender} invites you to their ${circleLabel} on Friend Grove — tap this link to join: ${url}`;
   };
 
   const handleCopyClusterInvite = async () => {
+    const code = await ensureClusterInviteCode();
+    if (!code) {
+      onToast('Server unreachable — make sure the Friend Grove server is running');
+      return;
+    }
+    const text = formatClusterInviteText(code);
     try {
-      await navigator.clipboard.writeText(buildClusterInviteText());
+      await navigator.clipboard.writeText(text);
     } catch {
-      // ignore
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
     }
     setCopiedClusterLink(true);
+    onToast('Circle invite copied');
     window.setTimeout(() => setCopiedClusterLink(false), 2200);
   };
 
-  const handleWhatsAppClusterInvite = () => {
-    window.open(
-      `https://wa.me/?text=${encodeURIComponent(buildClusterInviteText())}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
+  const handleWhatsAppClusterInvite = async () => {
+    if (clusterInviteCodeRef.current) {
+      const text = formatClusterInviteText(clusterInviteCodeRef.current);
+      window.open(
+        `https://wa.me/?text=${encodeURIComponent(text)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+      return;
+    }
+    const code = await ensureClusterInviteCode();
+    if (!code) {
+      onToast('Server unreachable — make sure the Friend Grove server is running');
+      return;
+    }
+    const text = formatClusterInviteText(code);
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (!popup) {
+      window.location.href = waUrl;
+    }
   };
 
   return (
@@ -1004,35 +1075,36 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
         </div>
       )}
 
-      {/* User-Editable Cluster Name & Invite Sheet */}
+      {/* User-Editable Cluster Name & Invite Sheet — upper-floating card ALWAYS sits cleanly above Android & iOS keyboards! */}
       {renameOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Name and customize this circle"
-          className="absolute inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end justify-center"
+          className="absolute inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-start justify-center px-4 pt-[max(4.5rem,calc(env(safe-area-inset-top,0px)+3.25rem))] pb-6 overflow-y-auto no-scrollbar"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setRenameOpen(false);
+            if (e.target === e.currentTarget) closeRenameSheet();
           }}
         >
           <form
             onSubmit={handleRenameSubmit}
-            className="w-full bg-[#181D1D] border-t border-[#D6B15E]/35 rounded-t-[28px] px-5 pt-3.5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+1rem))] space-y-4 shadow-[0_-20px_60px_rgba(0,0,0,0.9)]"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-full max-w-[380px] select-text bg-[#181D1D] border border-[#D6B15E]/38 rounded-[28px] px-5 pt-4 pb-5 space-y-4 shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
           >
-            <div className="w-9 h-1 rounded-full bg-white/20 mx-auto" />
             <div className="flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#D6B15E]">
                   GROUP CIRCLE · {litCount}/{totalSlots} FRIENDS
                 </span>
-                <h3 className="fg-serif text-xl font-semibold text-[#F4F1EA]">
+                <h3 className="fg-serif text-xl font-bold text-[#F4F1EA]">
                   {isNamed ? `Customize "${cluster.name}"` : 'Name Your Circle'}
                 </h3>
               </div>
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setRenameOpen(false)}
+                onClick={closeRenameSheet}
                 aria-label="Close"
               >
                 <X className="w-4 h-4" />
@@ -1045,12 +1117,12 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
               </label>
               <input
                 type="text"
+                enterKeyHint="done"
                 value={clusterNameDraft}
                 onChange={(e) => setClusterNameDraft(e.target.value)}
                 placeholder="Type any group name..."
                 maxLength={22}
-                autoFocus
-                className="w-full min-h-[44px] mt-1 px-3.5 py-2.5 rounded-2xl bg-[#222828] border border-white/15 text-sm text-[#F4F1EA] placeholder:text-[#707C77] focus:outline-none focus:border-[#D6B15E]"
+                className="w-full min-h-[46px] mt-1.5 px-3.5 py-2.5 rounded-2xl bg-[#222828] border border-white/15 text-base text-[#F4F1EA] placeholder:text-[#707C77] focus:outline-none focus:border-[#D6B15E] select-text"
               />
             </div>
 
@@ -1094,6 +1166,7 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
             clusterId={cluster.id}
             clusterName={displayClusterTitle}
             hostDisplayName={identity.displayName}
+            identity={identity}
             onCloseComplete={() => setActiveCoin(null)}
             onSave={(savedFriend, ignite) => {
               const targetSlot = activeCoin.slotIndex;
@@ -1105,14 +1178,18 @@ export const ClusterMedallionStage3D: React.FC<ClusterMedallionStage3DProps> = (
               setActiveCoin(null);
               onDeleteFriend(id);
             }}
-            onBookGift={(id) => {
-              setActiveCoin(null);
-              onBookGift(id);
-            }}
             onOpenChat={(id) => {
               setActiveCoin(null);
               onOpenChat(id);
             }}
+            onOpenGifting={
+              onOpenGifting
+                ? (id) => {
+                    setActiveCoin(null);
+                    onOpenGifting(id);
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}

@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import gsap from 'gsap';
 import {
   ArrowLeft,
+  CalendarClock,
   Download,
   Film,
+  Image as ImageIcon,
   Lock,
   Mic,
   Pause,
@@ -15,14 +17,24 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
 import type { DeviceIdentity, Friend, VoiceWish } from '../types';
-import { daysUntilAnnualDate } from '../lib/dates';
-import { WISH_PROMPTS, WISH_TREE_SLOTS_PER_SIDE } from '../data/wishes';
+import { daysUntilAnnualDate, daysUntilRealAnniversary } from '../lib/dates';
+import { BrassMedallionAvatar } from './BrassMedallionAvatar';
+import { WISH_TREE_SLOTS_PER_SIDE } from '../data/wishes';
 import { createIllustratedAvatar } from '../data/catalog';
 import { getDevicePerfProfile } from '../lib/perfTier';
+import {
+  MAX_IMAGE_UPLOAD_MB,
+  MAX_VIDEO_UPLOAD_MB,
+  blobToDataUrl,
+  formatBytes,
+  validateMediaFileSize,
+} from '../lib/s3Media';
 import {
   acquireCoinWebGLStage,
   acquireCoinWebGLStageSync,
@@ -43,7 +55,7 @@ export interface WishCoinFlipModalProps {
   identity: DeviceIdentity;
   friends: Friend[];
   wishesCount: number;
-  onSaveWish: (wish: VoiceWish) => void;
+  onSaveWish: (wish: VoiceWish, mediaFile?: Blob) => void | Promise<void>;
   onDeleteWish: (id: string) => void;
   onCloseComplete: () => void;
   onToast: (msg: string) => void;
@@ -56,77 +68,34 @@ function formatSec(sec: number): string {
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
-/** Warm acoustic music-box chime synthesizer for starter wishes without mic recordings */
-function createChimePlayer() {
-  let ctx: AudioContext | null = null;
-  let timer: number | null = null;
-  let running = false;
-  const notes = [587.33, 739.99, 880.0, 1108.73, 880.0, 739.99, 659.25, 987.77];
-  let step = 0;
+function toLocalDatetimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}`;
+}
 
-  const pluck = (freq: number) => {
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc2.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 2, now);
+function getNextBirthdayMidnightLocal(dateStr?: string): string | null {
+  if (!dateStr) return null;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  const now = new Date();
+  const next = new Date(now.getFullYear(), parts[1] - 1, parts[2], 0, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) {
+    next.setFullYear(now.getFullYear() + 1);
+  }
+  return toLocalDatetimeInput(next);
+}
 
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.15);
-
-    osc.connect(gain);
-    const overtone = ctx.createGain();
-    overtone.gain.setValueAtTime(0.16, now);
-    osc2.connect(overtone);
-    overtone.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc2.start(now);
-    osc.stop(now + 1.2);
-    osc2.stop(now + 1.2);
-  };
-
-  return {
-    start() {
-      if (running) return;
-      running = true;
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as Window & { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (!AudioCtx) return;
-        ctx = new AudioCtx();
-        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-        pluck(notes[step % notes.length]);
-        step++;
-        timer = window.setInterval(() => {
-          if (!running) return;
-          pluck(notes[step % notes.length]);
-          step++;
-        }, 540);
-      } catch {
-        // silent visual fallback
-      }
-    },
-    stop() {
-      running = false;
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-      if (ctx) {
-        ctx.close().catch(() => {});
-        ctx = null;
-      }
-    },
-  };
+function formatScheduledLabel(localValue: string): string {
+  const d = new Date(localValue);
+  if (Number.isNaN(d.getTime())) return 'Select date & time';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 /** 60fps Radial Molten-Gold Soundwave Equalizer Ring framing the zoomed-in 3D Brass Coin */
@@ -220,8 +189,8 @@ const RadialSoundwaveRing: React.FC<{
       ref={canvasRef}
       width={360}
       height={360}
-      style={{ width: `${sizePx}px`, height: `${sizePx}px` }}
-      className="pointer-events-none"
+      style={{ maxWidth: `${sizePx}px`, maxHeight: `${sizePx}px` }}
+      className="pointer-events-none h-[92%] w-auto aspect-square"
       aria-hidden="true"
     />
   );
@@ -250,6 +219,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const webglHostRef = useRef<HTMLDivElement | null>(null);
   const showcaseZoneRef = useRef<HTMLDivElement | null>(null);
+  const sheetScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [mode, setMode] = useState<'player' | 'recorder'>(
     initialMode === 'player' && wish ? 'player' : 'recorder'
@@ -258,30 +228,48 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
   const [isShowingBack, setIsShowingBack] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [panelVisible, setPanelVisible] = useState(false);
+  const syncWebglSizeRef = useRef<() => void>(() => {});
 
   // Player state
   const [isPlaying, setIsPlaying] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const chimeRef = useRef<ReturnType<typeof createChimePlayer> | null>(null);
 
-  // Recorder state
-  const [recRecipientId, setRecRecipientId] = useState<string>(() => {
-    if (preselectFriendId) return preselectFriendId;
-    const upcoming = friends.find(
-      (f) => daysUntilAnnualDate(f.birthday) <= 15 || daysUntilAnnualDate(f.anniversary) <= 15
-    );
-    return upcoming?.id ?? friends[0]?.id ?? 'alex';
-  });
-  const [recPromptIdx, setRecPromptIdx] = useState<number>(0);
+  // Composer state: Audio, Video (<= 200 MB), Photo (<= 15 MB) + optional Scheduled Delivery
+  const [recRecipientId, setRecRecipientId] = useState<string>(() => preselectFriendId ?? '');
+  const [wishMediaTab, setWishMediaTab] = useState<'audio' | 'video' | 'photo'>('audio');
   const [recNote, setRecNote] = useState<string>('');
-  const [recIncludeReel, setRecIncludeReel] = useState<boolean>(true);
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [recAudioUrl, setRecAudioUrl] = useState<string | undefined>(undefined);
   const [recMicError, setRecMicError] = useState<string | null>(null);
   const [recQuietWarning, setRecQuietWarning] = useState(false);
   const [recPreviewPlaying, setRecPreviewPlaying] = useState(false);
+
+  // Video & Photo attachment state (with strict client + server size enforcement)
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [videoDurationSec, setVideoDurationSec] = useState<number>(0);
+  const [videoError, setVideoError] = useState<string | null>(null);
+
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // Birthday message scheduling state
+  const [scheduleEnabled, setScheduleEnabled] = useState<boolean>(false);
+  const [scheduledLocal, setScheduledLocal] = useState<string>(() => {
+    const plusOneHour = new Date(Date.now() + 60 * 60 * 1000);
+    plusOneHour.setSeconds(0, 0);
+    return toLocalDatetimeInput(plusOneHour);
+  });
+
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const recAudioBlobRef = useRef<Blob | null>(null);
+  const handedOffUrlRef = useRef<string | null>(null);
+  const videoPreviewUrlRef = useRef<string | null>(null);
+  const photoPreviewUrlRef = useRef<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -320,16 +308,43 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     startRotY: 0,
   });
 
-  const activeRecFriend = friends.find((f) => f.id === recRecipientId) || friends[0];
-  const activeRecBdayDays = activeRecFriend ? daysUntilAnnualDate(activeRecFriend.birthday) : 99;
+  // Strictly restrict Wish Tree recipients to friends with a birthday or 1+ year friendversary within 15 days
+  const eligibleFriends = useMemo(
+    () =>
+      friends.filter((f) => {
+        if (!f.name?.trim()) return false;
+        return (
+          daysUntilAnnualDate(f.birthday) <= 15 ||
+          daysUntilRealAnniversary(f.anniversary) <= 15
+        );
+      }),
+    [friends]
+  );
 
-  // Determine the live portrait shown on the 3D coin face
+  const activeRecFriend = recRecipientId
+    ? eligibleFriends.find((f) => f.id === recRecipientId)
+    : undefined;
+  const activeRecBdayDays = activeRecFriend ? daysUntilAnnualDate(activeRecFriend.birthday) : 999;
+  const activeRecAnnivDays = activeRecFriend
+    ? daysUntilRealAnniversary(activeRecFriend.anniversary)
+    : 999;
+  const activeRecOccasionSuffix = activeRecFriend
+    ? activeRecBdayDays <= 15
+      ? activeRecBdayDays === 0
+        ? ' · TODAY'
+        : ` · IN ${activeRecBdayDays}D`
+      : activeRecAnnivDays <= 15
+      ? activeRecAnnivDays === 0
+        ? ' · ANNIV TODAY'
+        : ` · ANNIV IN ${activeRecAnnivDays}D`
+      : ''
+    : '';
+
+  // Determine the live portrait shown on the 3D coin face (pure radial-brushed gold when no friend is selected)
   const activeCoinPhoto =
     mode === 'player' && wish
       ? wish.senderPhoto
-      : preselectFriendId || mode === 'recorder'
-      ? activeRecFriend?.photo ?? ''
-      : '';
+      : activeRecFriend?.photo ?? '';
 
   const applyCoinTexture = useCallback((photoUrl: string, spinCelebrate = false) => {
     const mat = portraitMatRef.current;
@@ -400,10 +415,6 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
       audioElRef.current.pause();
       audioElRef.current = null;
     }
-    if (chimeRef.current) {
-      chimeRef.current.stop();
-      chimeRef.current = null;
-    }
   }, []);
 
   const stopRecordingMedia = useCallback(() => {
@@ -439,25 +450,38 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
       stopPlayback();
       stopRecordingMedia();
       if (previewAudioRef.current) previewAudioRef.current.pause();
+      if (
+        videoPreviewUrlRef.current &&
+        videoPreviewUrlRef.current !== handedOffUrlRef.current &&
+        videoPreviewUrlRef.current.startsWith('blob:')
+      ) {
+        URL.revokeObjectURL(videoPreviewUrlRef.current);
+      }
+      if (
+        photoPreviewUrlRef.current &&
+        photoPreviewUrlRef.current !== handedOffUrlRef.current &&
+        photoPreviewUrlRef.current.startsWith('blob:')
+      ) {
+        URL.revokeObjectURL(photoPreviewUrlRef.current);
+      }
     };
   }, [stopPlayback, stopRecordingMedia]);
 
-  // Playback progress ticker
+  // Playback progress ticker driven directly by real audio element (zero interval churn!)
   useEffect(() => {
     if (!isPlaying || !wish) return;
-    const startTs = performance.now() - elapsedSec * 1000;
-    const dur = Math.max(1, wish.durationSec);
     const id = window.setInterval(() => {
-      const next = (performance.now() - startTs) / 1000;
-      if (next >= dur) {
+      const a = audioElRef.current;
+      if (!a) return;
+      if (a.ended) {
         setElapsedSec(0);
         stopPlayback();
       } else {
-        setElapsedSec(next);
+        setElapsedSec(a.currentTime || 0);
       }
     }, 80);
     return () => window.clearInterval(id);
-  }, [isPlaying, wish, elapsedSec, stopPlayback]);
+  }, [isPlaying, wish, stopPlayback]);
 
   // Acquire persistent pre-compiled Three.js WebGL stage + launch 360° brass coin flip (< 1ms init, StrictMode-safe!)
   useEffect(() => {
@@ -631,10 +655,11 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
         if (!disposed) setPanelVisible(true);
       }, 280);
 
-      ro = new ResizeObserver(() => {
+      const syncRendererLayout = () => {
         if (disposed || !rootEl) return;
         const w = Math.max(1, rootEl.clientWidth);
         const h = Math.max(1, rootEl.clientHeight);
+        // ALWAYS sync camera aspect & renderer backing size so the 3D coin NEVER squashes into an oval!
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
@@ -643,7 +668,11 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
           coinGroupRef.current.position.y = animStateRef.current.heroY;
           coinGroupRef.current.scale.setScalar(animStateRef.current.heroScale);
         }
-      });
+        renderer.render(scene, camera);
+      };
+      syncWebglSizeRef.current = syncRendererLayout;
+
+      ro = new ResizeObserver(syncRendererLayout);
       ro.observe(rootEl);
 
       const clock = new THREE.Clock();
@@ -702,6 +731,8 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
   const flyBackAndFinish = useCallback(
     (afterReturn: () => void) => {
       if (isClosing) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      window.scrollTo(0, 0);
       stopPlayback();
       stopRecordingMedia();
       if (previewAudioRef.current) {
@@ -780,32 +811,32 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [flyBackAndFinish, onCloseComplete]);
 
-  // Play / Pause voice wish
+  // Play / Pause real recorded voice wish ONLY (never play synthetic audio when no recording exists)
   const togglePlayWish = useCallback(() => {
-    if (!wish) return;
+    if (!wish || !wish.audioDataUrl) return;
     if (isPlaying) {
       stopPlayback();
       return;
     }
-    if (wish.audioDataUrl) {
-      try {
-        const audio = new Audio(wish.audioDataUrl);
-        audio.currentTime = Math.min(elapsedSec, Math.max(0, wish.durationSec - 0.5));
-        audio.onended = () => {
-          setElapsedSec(0);
-          stopPlayback();
-        };
-        audioElRef.current = audio;
-        audio.play().catch(() => {});
-      } catch {
-        // ignore
-      }
-    } else {
-      const chime = createChimePlayer();
-      chimeRef.current = chime;
-      chime.start();
+    try {
+      const audio = new Audio(wish.audioDataUrl);
+      audio.currentTime = Math.min(elapsedSec, Math.max(0, wish.durationSec - 0.5));
+      audio.onended = () => {
+        setElapsedSec(0);
+        stopPlayback();
+      };
+      audio.onerror = () => {
+        setElapsedSec(0);
+        stopPlayback();
+      };
+      audioElRef.current = audio;
+      setIsPlaying(true);
+      audio.play().catch(() => {
+        stopPlayback();
+      });
+    } catch {
+      // ignore
     }
-    setIsPlaying(true);
   }, [wish, isPlaying, elapsedSec, stopPlayback]);
 
   // 30-second microphone recording handler
@@ -872,6 +903,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
           type: recorder.mimeType || 'audio/webm',
         });
         if (blob.size > 0) {
+          recAudioBlobRef.current = blob;
           const reader = new FileReader();
           reader.onloadend = () => {
             if (typeof reader.result === 'string') setRecAudioUrl(reader.result);
@@ -950,7 +982,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     const wasActive = dragRef.current.active;
     dragRef.current.active = false;
     if (wasActive && !wasMoved && animStateRef.current.phase === 'idle') {
-      if (mode === 'player' && wish) {
+      if (mode === 'player' && wish?.audioDataUrl) {
         togglePlayWish();
       } else {
         handleFlipToggle();
@@ -986,18 +1018,160 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     });
   };
 
-  const handleHangWishOnTree = (e: React.FormEvent) => {
+  const handleSelectVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVideoError(null);
+    const check = validateMediaFileSize(file, 'video');
+    if (!check.ok) {
+      setVideoError(check.error);
+      onToast(check.error);
+      return;
+    }
+    if (videoPreviewUrlRef.current?.startsWith('blob:')) {
+      URL.revokeObjectURL(videoPreviewUrlRef.current);
+    }
+    const url = URL.createObjectURL(file);
+    videoPreviewUrlRef.current = url;
+    setVideoFile(file);
+    setVideoPreviewUrl(url);
+    setVideoDurationSec(0);
+  };
+
+  const handleClearVideo = () => {
+    if (videoPreviewUrlRef.current?.startsWith('blob:')) {
+      URL.revokeObjectURL(videoPreviewUrlRef.current);
+    }
+    videoPreviewUrlRef.current = null;
+    setVideoFile(null);
+    setVideoPreviewUrl(null);
+    setVideoDurationSec(0);
+    setVideoError(null);
+  };
+
+  const handleSelectPhotoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError(null);
+    const check = validateMediaFileSize(file, 'image');
+    if (!check.ok) {
+      setPhotoError(check.error);
+      onToast(check.error);
+      return;
+    }
+    if (photoPreviewUrlRef.current?.startsWith('blob:')) {
+      URL.revokeObjectURL(photoPreviewUrlRef.current);
+    }
+    const url = URL.createObjectURL(file);
+    photoPreviewUrlRef.current = url;
+    setPhotoFile(file);
+    setPhotoPreviewUrl(url);
+  };
+
+  const handleClearPhoto = () => {
+    if (photoPreviewUrlRef.current?.startsWith('blob:')) {
+      URL.revokeObjectURL(photoPreviewUrlRef.current);
+    }
+    photoPreviewUrlRef.current = null;
+    setPhotoFile(null);
+    setPhotoPreviewUrl(null);
+    setPhotoError(null);
+  };
+
+  const birthdayMidnightPreset = useMemo(
+    () => getNextBirthdayMidnightLocal(activeRecFriend?.birthday),
+    [activeRecFriend?.birthday]
+  );
+
+  const handleHangWishOnTree = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetFriend = recRecipientId
+      ? eligibleFriends.find((f) => f.id === recRecipientId)
+      : undefined;
+    if (!targetFriend) {
+      onToast('Select a friend with a birthday or friendversary in the next 15 days');
+      return;
+    }
+
+    let scheduledIso: string | undefined;
+    if (scheduleEnabled) {
+      const parsedDate = new Date(scheduledLocal);
+      if (Number.isNaN(parsedDate.getTime()) || parsedDate.getTime() <= Date.now() + 15_000) {
+        onToast('Pick a future date & time to schedule your birthday wish');
+        return;
+      }
+      scheduledIso = parsedDate.toISOString();
+    }
+
     stopRecordingMedia();
-    const targetFriend = friends.find((f) => f.id === recRecipientId);
+
+    // Determine active attachment based on selected media tab (with graceful fallback to any attached media)
+    let mediaType: 'audio' | 'video' | 'image' | undefined;
+    let mediaFileToUpload: Blob | undefined;
+    let audioDataUrl: string | undefined;
+    let mediaDataUrl: string | undefined;
+    let mediaMimeType: string | undefined;
+    let mediaSizeBytes: number | undefined;
+    let durationSec = 0;
+
+    if (wishMediaTab === 'video' && videoFile && videoPreviewUrl) {
+      mediaType = 'video';
+      mediaFileToUpload = videoFile;
+      mediaDataUrl = videoPreviewUrl;
+      handedOffUrlRef.current = videoPreviewUrl;
+      mediaMimeType = videoFile.type || 'video/mp4';
+      mediaSizeBytes = videoFile.size;
+      durationSec = videoDurationSec;
+    } else if (wishMediaTab === 'photo' && photoFile && photoPreviewUrl) {
+      mediaType = 'image';
+      mediaFileToUpload = photoFile;
+      mediaMimeType = photoFile.type || 'image/jpeg';
+      mediaSizeBytes = photoFile.size;
+      mediaDataUrl =
+        photoFile.size <= 8 * 1024 * 1024 ? await blobToDataUrl(photoFile) : photoPreviewUrl;
+      if (mediaDataUrl === photoPreviewUrl) handedOffUrlRef.current = photoPreviewUrl;
+    } else if (wishMediaTab === 'audio' && recAudioUrl) {
+      mediaType = 'audio';
+      mediaFileToUpload = recAudioBlobRef.current ?? undefined;
+      audioDataUrl = recAudioUrl;
+      mediaMimeType = recAudioBlobRef.current?.type || 'audio/webm';
+      mediaSizeBytes = recAudioBlobRef.current?.size;
+      durationSec = Math.max(1, recSeconds);
+    } else if (videoFile && videoPreviewUrl) {
+      mediaType = 'video';
+      mediaFileToUpload = videoFile;
+      mediaDataUrl = videoPreviewUrl;
+      handedOffUrlRef.current = videoPreviewUrl;
+      mediaMimeType = videoFile.type || 'video/mp4';
+      mediaSizeBytes = videoFile.size;
+      durationSec = videoDurationSec;
+    } else if (photoFile && photoPreviewUrl) {
+      mediaType = 'image';
+      mediaFileToUpload = photoFile;
+      mediaMimeType = photoFile.type || 'image/jpeg';
+      mediaSizeBytes = photoFile.size;
+      mediaDataUrl =
+        photoFile.size <= 8 * 1024 * 1024 ? await blobToDataUrl(photoFile) : photoPreviewUrl;
+      if (mediaDataUrl === photoPreviewUrl) handedOffUrlRef.current = photoPreviewUrl;
+    } else if (recAudioUrl) {
+      mediaType = 'audio';
+      mediaFileToUpload = recAudioBlobRef.current ?? undefined;
+      audioDataUrl = recAudioUrl;
+      mediaMimeType = recAudioBlobRef.current?.type || 'audio/webm';
+      mediaSizeBytes = recAudioBlobRef.current?.size;
+      durationSec = Math.max(1, recSeconds);
+    }
+
+    const cleanNote = recNote.trim();
+    if (!mediaType && !cleanNote) {
+      onToast('Record audio, attach a video or photo, or write a birthday wish message');
+      return;
+    }
+
     const senderLabel =
       identity.displayName && identity.displayName !== 'You' ? identity.displayName : 'You';
-    const prompt = WISH_PROMPTS[recPromptIdx];
-    const cleanNote =
-      recNote.trim() ||
-      (targetFriend
-        ? `Wishing ${targetFriend.name} a luminous, joyful year ahead!`
-        : 'Sending a golden voice wish from our private grove.');
 
     const newWish: VoiceWish = {
       id: `wish_${Date.now()}`,
@@ -1006,20 +1180,38 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
       senderPhoto:
         identity.avatarUrl ||
         createIllustratedAvatar('#215A45', '#133326', '#E4B38A', '#1E1A18', '#E5C472'),
-      recipientId: targetFriend?.id ?? 'me',
-      recipientName: targetFriend?.name ?? 'My Circle',
-      prompt,
-      transcript: cleanNote,
-      durationSec: Math.max(8, recSeconds || 16),
-      audioDataUrl: recAudioUrl,
-      hasVideoReel: recIncludeReel,
+      recipientId: targetFriend.id,
+      recipientName: targetFriend.name,
+      prompt: activeRecBdayDays <= 15 ? 'Birthday Wish' : 'Friendversary Wish',
+      transcript: cleanNote || undefined,
+      mediaType,
+      audioDataUrl,
+      mediaDataUrl,
+      mediaMimeType,
+      mediaSizeBytes,
+      durationSec,
+      hasVideoReel: false,
+      scheduledFor: scheduledIso,
       slotIndex: slotIndex >= 0 ? slotIndex % WISH_TREE_SLOTS_PER_SIDE : wishesCount % WISH_TREE_SLOTS_PER_SIDE,
       createdAt: new Date().toISOString(),
     };
 
+    const mediaWord =
+      mediaType === 'video'
+        ? 'video '
+        : mediaType === 'image'
+        ? 'photo '
+        : mediaType === 'audio'
+        ? 'audio '
+        : '';
+
     flyBackAndFinish(() => {
-      onSaveWish(newWish);
-      onToast(`Hung ${senderLabel}'s voice wish for ${newWish.recipientName}!`);
+      void onSaveWish(newWish, mediaFileToUpload);
+      onToast(
+        scheduledIso
+          ? `Scheduled ${mediaWord}wish for ${newWish.recipientName} (${formatScheduledLabel(scheduledLocal)})`
+          : `Sent ${mediaWord}wish for ${newWish.recipientName} — added to Timeline!`
+      );
       onCloseComplete();
     });
   };
@@ -1044,20 +1236,20 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     ctx.strokeRect(36, 36, 648, 1208);
 
     ctx.fillStyle = '#E5C472';
-    ctx.font = '600 22px sans-serif';
+    ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('FRIEND GROVE · WISH TREE KEEPSAKE', 360, 140);
 
     ctx.fillStyle = '#F4F1EA';
-    ctx.font = '600 44px Georgia, serif';
+    ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(`From ${wish.senderName}`, 360, 620);
 
     ctx.fillStyle = '#D6B15E';
-    ctx.font = '500 22px sans-serif';
+    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(wish.prompt, 360, 680);
 
     ctx.fillStyle = '#E8EFEA';
-    ctx.font = 'italic 28px Georgia, serif';
+    ctx.font = 'italic 500 28px "Plus Jakarta Sans", sans-serif';
     const words = `"${wish.transcript}"`.split(' ');
     let line = '';
     let y = 765;
@@ -1074,8 +1266,14 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
     if (line) ctx.fillText(line, 360, y);
 
     ctx.fillStyle = '#8FA099';
-    ctx.font = '500 20px monospace';
-    ctx.fillText(`VOICE WISH · ${formatSec(wish.durationSec)}`, 360, 1140);
+    ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      wish.audioDataUrl && wish.durationSec > 0
+        ? `VOICE WISH · ${formatSec(wish.durationSec)}`
+        : 'WISH TREE KEEPSAKE',
+      360,
+      1140
+    );
 
     const a = document.createElement('a');
     a.href = c.toDataURL('image/png');
@@ -1116,7 +1314,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
 
       {/* Ambient Golden Glow Halo behind the zoomed-in 3D Brass Coin */}
       <div
-        className={`pointer-events-none absolute left-1/2 top-[23%] -translate-x-1/2 -translate-y-1/2 w-[250px] h-[250px] rounded-full transition-all duration-500 ${
+        className={`pointer-events-none absolute left-1/2 top-[22%] -translate-x-1/2 -translate-y-1/2 w-[250px] h-[250px] rounded-full transition-all duration-300 ${
           panelVisible && !isClosing && !reelOpen
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-75'
@@ -1130,7 +1328,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
       {/* Full-bleed Three.js WebGL 3D Brass Coin Stage (hides cleanly when 9:16 reel overlay is open) */}
       <div
         ref={webglHostRef}
-        className={`pointer-events-none absolute inset-0 z-10 transition-opacity duration-250 ${
+        className={`pointer-events-none absolute inset-0 z-10 transition-opacity duration-200 ${
           reelOpen ? 'opacity-0' : 'opacity-100'
         }`}
       />
@@ -1154,17 +1352,13 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
           {mode === 'player' && wish ? (
             <>
               <Volume2 className="w-3.5 h-3.5 text-[#D6B15E] shrink-0" />
-              <span>VOICE WISH KEEPSAKE</span>
+              <span>{wish.audioDataUrl ? 'VOICE WISH KEEPSAKE' : 'WISH TREE KEEPSAKE'}</span>
             </>
           ) : (
             <>
               <span className="truncate">
-                FOR {activeRecFriend?.name ?? 'FRIEND'}
-                {activeRecBdayDays <= 15
-                  ? activeRecBdayDays === 0
-                    ? ' · TODAY'
-                    : ` · IN ${activeRecBdayDays}D`
-                  : ''}
+                {activeRecFriend ? `FOR ${activeRecFriend.name}` : 'CHOOSE A FRIEND'}
+                {activeRecOccasionSuffix}
               </span>
             </>
           )}
@@ -1211,23 +1405,29 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                 &ldquo;{wish.transcript}&rdquo;
               </p>
             </div>
-            <button
-              type="button"
-              onClick={togglePlayWish}
-              className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#E5C472] to-[#C69B3D] text-[#141007] font-bold text-xs flex items-center justify-center gap-2 shadow cursor-pointer"
-            >
-              {isPlaying ? (
-                <>
-                  <Pause className="w-3.5 h-3.5 fill-current" />
-                  <span>Pause Voice ({formatSec(elapsedSec)})</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play Voice With Reel</span>
-                </>
-              )}
-            </button>
+            {wish.audioDataUrl ? (
+              <button
+                type="button"
+                onClick={togglePlayWish}
+                className="w-full py-2.5 rounded-full bg-gradient-to-r from-[#E5C472] to-[#C69B3D] text-[#141007] font-bold text-xs flex items-center justify-center gap-2 shadow cursor-pointer"
+              >
+                {isPlaying ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                    <span>Pause Voice ({formatSec(elapsedSec)})</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play Voice With Reel</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="text-[9.5px] font-mono uppercase tracking-[0.18em] text-[#8FA099]">
+                WISH TREE KEEPSAKE
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2.5">
             <button
@@ -1248,8 +1448,8 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
           </div>
         </div>
       ) : (
-        <div className="relative z-20 flex-1 flex flex-col justify-between min-h-0">
-          {/* UPPER HERO 3D BRASS COIN SHOWCASE + LIVE MOLTEN-GOLD RADIAL SOUNDWAVE RING */}
+        <div className="relative z-20 flex-1 flex flex-col min-h-0">
+          {/* UPPER HERO 3D BRASS COIN SHOWCASE — fluid dvh sizing adapts automatically to Android resizes-content with ZERO focus yank! */}
           <div
             ref={showcaseZoneRef}
             onPointerDown={handleShowcasePointerDown}
@@ -1257,11 +1457,11 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
             onPointerUp={handleShowcasePointerUp}
             onPointerCancel={handleShowcasePointerUp}
             onPointerLeave={handleShowcasePointerLeave}
-            className="relative flex-1 min-h-[195px] max-h-[300px] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
+            className="relative flex-none h-[clamp(108px,24dvh,228px)] flex items-center justify-center cursor-grab active:cursor-grabbing touch-none"
           >
             {/* 60fps Radial Soundwave Equalizer Ring framing the real 3D WebGL Coin */}
             <div
-              className={`pointer-events-none transition-all duration-400 ${
+              className={`pointer-events-none h-full flex items-center justify-center transition-all duration-400 ${
                 panelVisible && !isClosing
                   ? 'opacity-100 scale-100'
                   : 'opacity-0 scale-75'
@@ -1271,7 +1471,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                 active={soundwaveActive}
                 progress={soundwaveProgress}
                 liveLevelRef={isRecording ? liveMicLevelRef : undefined}
-                sizePx={222}
+                sizePx={210}
               />
             </div>
 
@@ -1283,7 +1483,7 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                   : 'opacity-0 translate-y-2 pointer-events-none'
               }`}
             >
-              {mode === 'player' && wish && (
+              {mode === 'player' && wish && Boolean(wish.audioDataUrl) && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1315,9 +1515,16 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
             </div>
           </div>
 
-          {/* BOTTOM SMOKED-GLASS INTERACTIVE SHEET */}
+          {/* BOTTOM SMOKED-GLASS INTERACTIVE SHEET (flex-1 scrollable card -> smooth native typing on Android & iOS with ZERO glitch!) */}
           <div
-            className={`relative z-30 px-4 pb-[max(1.1rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] transition-all duration-350 overflow-y-auto no-scrollbar max-h-[62%] ${
+            ref={sheetScrollRef}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              paddingBottom:
+                'calc(max(1.1rem, env(safe-area-inset-bottom, 0px) + 0.75rem) + var(--fg-kb-inset, 0px))',
+            }}
+            className={`relative z-30 flex-1 min-h-0 px-4 pt-1 select-text transition-all duration-250 overflow-y-auto no-scrollbar ${
               panelVisible && !isClosing
                 ? 'opacity-100 translate-y-0'
                 : 'opacity-0 translate-y-8 pointer-events-none'
@@ -1334,9 +1541,15 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                       From {wish.senderName}
                     </h3>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-[#242B2A] border border-[#D6B15E]/35 font-mono text-[11px] text-[#FFE59C]">
-                    {formatSec(elapsedSec)} / {formatSec(wish.durationSec)}
-                  </span>
+                  {wish.audioDataUrl ? (
+                    <span className="px-2.5 py-1 rounded-full bg-[#242B2A] border border-[#D6B15E]/35 font-mono text-[11px] text-[#FFE59C]">
+                      {formatSec(elapsedSec)} / {formatSec(wish.durationSec)}
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-[#242B2A] border border-[#D6B15E]/25 font-mono text-[10px] uppercase tracking-[0.08em] text-[#D6B15E]">
+                      Written Wish
+                    </span>
+                  )}
                 </div>
 
                 <div className="text-[11px] font-medium text-[#D6B15E]/90 bg-[#D6B15E]/10 border border-[#D6B15E]/20 rounded-xl px-3 py-1.5">
@@ -1371,24 +1584,22 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={togglePlayWish}
-                    className="text-[11px] font-semibold text-[#FFE59C] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {isPlaying ? (
-                      <Pause className="w-3.5 h-3.5" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    )}
-                    <span>
-                      {isPlaying
-                        ? 'Pause audio'
-                        : wish.audioDataUrl
-                        ? 'Play voice recording'
-                        : 'Play keepsake chime'}
-                    </span>
-                  </button>
+                  {wish.audioDataUrl ? (
+                    <button
+                      type="button"
+                      onClick={togglePlayWish}
+                      className="text-[11px] font-semibold text-[#FFE59C] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-3.5 h-3.5" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      )}
+                      <span>{isPlaying ? 'Pause audio' : 'Play voice recording'}</span>
+                    </button>
+                  ) : (
+                    <span className="text-[10.5px] text-[#8E9B96]">Wish Tree note</span>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1410,151 +1621,413 @@ export const WishCoinFlipModal: React.FC<WishCoinFlipModalProps> = ({
                 onSubmit={handleHangWishOnTree}
                 className="w-full rounded-[26px] bg-[#161C1C]/94 border border-[#D6B15E]/35 p-3.5 space-y-2.5 shadow-[0_18px_48px_rgba(0,0,0,0.88)] backdrop-blur-xl"
               >
-                {/* Friend Selector Strip */}
+                {/* Friend Selector Strip — strictly friends with birthdays/friendversaries within 15 days */}
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  {friends.map((f) => {
-                    const days = daysUntilAnnualDate(f.birthday);
-                    const active = recRecipientId === f.id;
+                  {eligibleFriends.length === 0 ? (
+                    <span className="text-[11px] text-[#9BA7A2] px-1 py-1">
+                      No birthdays or friendversaries in the next 15 days.
+                    </span>
+                  ) : (
+                    eligibleFriends.map((f) => {
+                      const bDays = daysUntilAnnualDate(f.birthday);
+                      const aDays = daysUntilRealAnniversary(f.anniversary);
+                      const badge =
+                        bDays <= 15
+                          ? bDays === 0
+                            ? 'Today'
+                            : `${bDays}d`
+                          : aDays === 0
+                          ? 'Anniv'
+                          : `${aDays}d`;
+                      const active = recRecipientId === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setRecRecipientId(f.id)}
+                          className={`shrink-0 pl-1 pr-2.5 py-1 rounded-full text-[10.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                            active
+                              ? 'bg-[#292316] border border-[#FFE08A] text-[#FFE59C]'
+                              : 'bg-[#1D2424] border border-white/10 text-[#C9D3CE]'
+                          }`}
+                        >
+                          <BrassMedallionAvatar
+                            src={f.photo}
+                            alt={f.name}
+                            size="xs"
+                          />
+                          <span>{f.name}</span>
+                          <span className="text-[9px] font-mono text-[#F8C86C]">{badge}</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* 3 Birthday Media Modes: Audio | Video (<= 200 MB) | Photo (<= 15 MB) */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'audio', label: 'Audio', icon: Mic, ready: Boolean(recAudioUrl) },
+                      { id: 'video', label: 'Video', icon: Video, ready: Boolean(videoFile) },
+                      { id: 'photo', label: 'Photo', icon: ImageIcon, ready: Boolean(photoFile) },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = wishMediaTab === tab.id;
                     return (
                       <button
-                        key={f.id}
+                        key={tab.id}
                         type="button"
-                        onClick={() => setRecRecipientId(f.id)}
-                        className={`shrink-0 pl-1 pr-2.5 py-1 rounded-full text-[10.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                        onClick={() => setWishMediaTab(tab.id)}
+                        className={`relative h-9 px-2 rounded-2xl text-[11px] font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                           active
-                            ? 'bg-[#292316] border border-[#FFE08A] text-[#FFE59C]'
-                            : 'bg-[#1D2424] border border-white/10 text-[#C9D3CE]'
+                            ? 'bg-[#262115] border border-[#FFE08A]/85 text-[#FFF2C9] shadow-[0_0_12px_rgba(214,177,94,0.2)]'
+                            : 'bg-[#1C2222]/90 border border-white/10 text-[#9DA9A4] hover:text-[#E2EAE6]'
                         }`}
                       >
-                        <img
-                          src={f.photo}
-                          alt={f.name}
-                          className="w-5 h-5 rounded-full object-cover"
-                        />
-                        <span>{f.name}</span>
-                        {days <= 15 && (
-                          <span className="text-[9px] font-mono text-[#F8C86C]">
-                            {days === 0 ? 'Today' : `${days}d`}
-                          </span>
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{tab.label}</span>
+                        {tab.ready && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
+                          />
                         )}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Heartfelt Prompt Selector */}
-                <div className="space-y-1">
-                  {WISH_PROMPTS.map((p, idx) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setRecPromptIdx(idx)}
-                      className={`w-full text-center px-3 py-1.5 rounded-full text-[11px] transition cursor-pointer ${
-                        recPromptIdx === idx
-                          ? 'bg-[#262115] border border-[#FFE08A]/85 text-[#FFF2C9] font-medium'
-                          : 'bg-[#1C2222]/90 border border-white/10 text-[#9DA9A4]'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
+                {/* Hidden file pickers for Birthday Video (<= 200 MB) & Photo (<= 15 MB) */}
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/*"
+                  onChange={handleSelectVideoFile}
+                  className="hidden"
+                />
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleSelectPhotoFile}
+                  className="hidden"
+                />
 
-                {/* 30-Second Brass Mic Orb + Replay / Retry */}
-                <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                  <div className="font-mono text-xs font-semibold text-[#FFE59C] tracking-wider">
-                    {formatSec(recSeconds)} <span className="text-[#8B9893]">/ 0:30</span>
+                {/* Active Media Composer Area */}
+                {wishMediaTab === 'audio' && (
+                  <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                    <div className="font-mono text-xs font-semibold text-[#FFE59C] tracking-wider">
+                      {formatSec(recSeconds)} <span className="text-[#8B9893]">/ 0:30</span>
+                    </div>
+                    <div className="flex items-center gap-4">
+                      <button
+                        type="button"
+                        disabled={!recAudioUrl || isRecording}
+                        onClick={handleToggleRecPreview}
+                        className="min-w-[76px] h-8 px-3 rounded-full bg-[#1E2625] disabled:opacity-40 border border-white/15 text-[11px] font-semibold text-[#F4F1EA] flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {recPreviewPlaying ? (
+                          <Pause className="w-3 h-3 fill-current text-[#E5C472]" />
+                        ) : (
+                          <Play className="w-3 h-3 fill-current text-[#E5C472]" />
+                        )}
+                        <span>{recPreviewPlaying ? 'Pause' : 'Replay'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleRecord}
+                        aria-label={
+                          isRecording ? 'Stop recording' : 'Start 30-second voice recording'
+                        }
+                        className={`w-12 h-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer shadow-[0_6px_20px_rgba(0,0,0,0.85)] ring-2 ${
+                          isRecording
+                            ? 'bg-rose-500 text-white ring-rose-300/70 animate-pulse'
+                            : 'bg-gradient-to-b from-[#FFE59C] via-[#C99B3D] to-[#7A591B] text-[#141007] ring-[#FFE08A]/50'
+                        }`}
+                      >
+                        {isRecording ? (
+                          <Square className="w-4 h-4 fill-current" />
+                        ) : (
+                          <Mic className="w-5 h-5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={(recSeconds === 0 && !recAudioUrl) || isRecording}
+                        onClick={() => {
+                          setRecAudioUrl(undefined);
+                          recAudioBlobRef.current = null;
+                          setRecSeconds(0);
+                          setRecQuietWarning(false);
+                        }}
+                        className="min-w-[76px] h-8 px-3 rounded-full bg-[#1E2625] disabled:opacity-40 border border-white/15 text-[11px] font-semibold text-[#F4F1EA] flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <RotateCcw className="w-3 h-3 text-[#E5C472]" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
+
+                    {recQuietWarning && !isRecording && (
+                      <p className="text-[10px] text-amber-300 text-center bg-amber-500/10 border border-amber-400/30 rounded-xl px-2.5 py-1">
+                        That sounded very quiet — tap Retry or send as-is.
+                      </p>
+                    )}
+
+                    {recMicError && (
+                      <p className="text-[10px] text-amber-300 text-center bg-amber-500/10 border border-amber-400/30 rounded-xl px-2.5 py-1">
+                        {recMicError}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      disabled={!recAudioUrl || isRecording}
-                      onClick={handleToggleRecPreview}
-                      className="min-w-[76px] h-8 px-3 rounded-full bg-[#1E2625] disabled:opacity-40 border border-white/15 text-[11px] font-semibold text-[#F4F1EA] flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      {recPreviewPlaying ? (
-                        <Pause className="w-3 h-3 fill-current text-[#E5C472]" />
-                      ) : (
-                        <Play className="w-3 h-3 fill-current text-[#E5C472]" />
-                      )}
-                      <span>{recPreviewPlaying ? 'Pause' : 'Replay'}</span>
-                    </button>
+                )}
 
-                    <button
-                      type="button"
-                      onClick={handleToggleRecord}
-                      aria-label={
-                        isRecording ? 'Stop recording' : 'Start 30-second voice recording'
-                      }
-                      className={`w-12 h-12 rounded-full flex items-center justify-center transition-transform active:scale-95 cursor-pointer shadow-[0_6px_20px_rgba(0,0,0,0.85)] ring-2 ${
-                        isRecording
-                          ? 'bg-rose-500 text-white ring-rose-300/70 animate-pulse'
-                          : 'bg-gradient-to-b from-[#FFE59C] via-[#C99B3D] to-[#7A591B] text-[#141007] ring-[#FFE08A]/50'
-                      }`}
-                    >
-                      {isRecording ? (
-                        <Square className="w-4 h-4 fill-current" />
-                      ) : (
-                        <Mic className="w-5 h-5" />
-                      )}
-                    </button>
+                {wishMediaTab === 'video' && (
+                  <div className="space-y-1.5">
+                    {videoFile && videoPreviewUrl ? (
+                      <div className="rounded-2xl bg-[#111515] border border-[#D6B15E]/35 p-2 space-y-2">
+                        <video
+                          src={videoPreviewUrl}
+                          controls
+                          playsInline
+                          onLoadedMetadata={(ev) => {
+                            const dur = ev.currentTarget.duration;
+                            if (Number.isFinite(dur) && dur > 0) {
+                              setVideoDurationSec(Math.round(dur));
+                            }
+                          }}
+                          className="w-full max-h-40 rounded-xl bg-black object-contain"
+                        />
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-[10.5px] text-[#D7E0DC] truncate">
+                            {videoFile.name} ·{' '}
+                            <span className="font-mono text-[#E5C472]">
+                              {formatBytes(videoFile.size)}
+                            </span>
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => videoInputRef.current?.click()}
+                              className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[10px] font-medium text-[#F4F1EA] cursor-pointer"
+                            >
+                              Change
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearVideo}
+                              className="px-2 py-0.5 rounded-full bg-rose-500/15 text-[10px] font-medium text-rose-300 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => videoInputRef.current?.click()}
+                        className="w-full py-4 px-3 rounded-2xl border border-dashed border-[#D6B15E]/45 bg-[#1B2222]/75 hover:bg-[#222B2B] transition flex flex-col items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <div className="w-10 h-10 rounded-full bg-[#262115] border border-[#D6B15E]/50 flex items-center justify-center text-[#FFE59C]">
+                          <Upload className="w-4 h-4" />
+                        </div>
+                        <span className="text-xs font-semibold text-[#F4F1EA]">
+                          Select or Record Birthday Video
+                        </span>
+                        <span className="text-[10px] font-mono text-[#9BA7A2]">
+                          Max {MAX_VIDEO_UPLOAD_MB} MB · End-to-end encrypted
+                        </span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      disabled={(recSeconds === 0 && !recAudioUrl) || isRecording}
-                      onClick={() => {
-                        setRecAudioUrl(undefined);
-                        setRecSeconds(0);
-                        setRecQuietWarning(false);
-                      }}
-                      className="min-w-[76px] h-8 px-3 rounded-full bg-[#1E2625] disabled:opacity-40 border border-white/15 text-[11px] font-semibold text-[#F4F1EA] flex items-center justify-center gap-1 cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <RotateCcw className="w-3 h-3 text-[#E5C472]" />
-                      <span>Retry</span>
-                    </button>
+                    {videoError && (
+                      <p className="text-[10.5px] text-rose-300 text-center bg-rose-500/12 border border-rose-400/35 rounded-xl px-2.5 py-1.5">
+                        {videoError}
+                      </p>
+                    )}
                   </div>
+                )}
 
-                  {recQuietWarning && !isRecording && (
-                    <p className="text-[10px] text-amber-300 text-center bg-amber-500/10 border border-amber-400/30 rounded-xl px-2.5 py-1">
-                      That sounded very quiet — tap Retry or hang as-is.
-                    </p>
-                  )}
+                {wishMediaTab === 'photo' && (
+                  <div className="space-y-1.5">
+                    {photoFile && photoPreviewUrl ? (
+                      <div className="rounded-2xl bg-[#111515] border border-[#D6B15E]/35 p-2 space-y-2">
+                        <img
+                          src={photoPreviewUrl}
+                          alt="Birthday photo preview"
+                          className="w-full max-h-40 rounded-xl object-cover"
+                        />
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-[10.5px] text-[#D7E0DC] truncate">
+                            {photoFile.name} ·{' '}
+                            <span className="font-mono text-[#E5C472]">
+                              {formatBytes(photoFile.size)}
+                            </span>
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => photoInputRef.current?.click()}
+                              className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[10px] font-medium text-[#F4F1EA] cursor-pointer"
+                            >
+                              Change
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearPhoto}
+                              className="px-2 py-0.5 rounded-full bg-rose-500/15 text-[10px] font-medium text-rose-300 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => photoInputRef.current?.click()}
+                        className="w-full py-4 px-3 rounded-2xl border border-dashed border-[#D6B15E]/45 bg-[#1B2222]/75 hover:bg-[#222B2B] transition flex flex-col items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <div className="w-10 h-10 rounded-full bg-[#262115] border border-[#D6B15E]/50 flex items-center justify-center text-[#FFE59C]">
+                          <ImageIcon className="w-4 h-4" />
+                        </div>
+                        <span className="text-xs font-semibold text-[#F4F1EA]">
+                          Select or Snap Birthday Photo
+                        </span>
+                        <span className="text-[10px] font-mono text-[#9BA7A2]">
+                          Max {MAX_IMAGE_UPLOAD_MB} MB · End-to-end encrypted
+                        </span>
+                      </button>
+                    )}
 
-                  {recMicError && (
-                    <p className="text-[10px] text-amber-300 text-center bg-amber-500/10 border border-amber-400/30 rounded-xl px-2.5 py-1">
-                      {recMicError}
-                    </p>
-                  )}
-                </div>
+                    {photoError && (
+                      <p className="text-[10.5px] text-rose-300 text-center bg-rose-500/12 border border-rose-400/35 rounded-xl px-2.5 py-1.5">
+                        {photoError}
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 <input
                   type="text"
+                  enterKeyHint="done"
                   value={recNote}
                   onChange={(e) => setRecNote(e.target.value)}
-                  placeholder="Optional warm keepsake note..."
-                  maxLength={140}
-                  className="w-full px-3.5 py-2 rounded-2xl bg-[#202727] border border-white/10 text-xs text-[#F4F1EA] placeholder:text-[#7A8782] focus:outline-none focus:border-[#D6B15E]"
+                  onFocus={() => {
+                    // Gently scroll ONLY the inner bottom sheet after keyboard settles (zero DOM collapse, zero focus fight!)
+                    window.setTimeout(() => {
+                      const scroller = sheetScrollRef.current;
+                      if (scroller) {
+                        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+                      }
+                    }, 260);
+                  }}
+                  onBlur={() => {
+                    window.setTimeout(() => {
+                      syncWebglSizeRef.current();
+                    }, 180);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="Write your birthday wish message..."
+                  maxLength={300}
+                  className="w-full px-3.5 py-2.5 rounded-2xl bg-[#202727] border border-white/10 text-base sm:text-xs text-[#F4F1EA] placeholder:text-[#7A8782] focus:outline-none focus:border-[#D6B15E] select-text"
                 />
 
-                <label className="flex items-center justify-between px-1 cursor-pointer">
-                  <span className="text-[11.5px] text-[#E4ECE8] font-medium flex items-center gap-2">
-                    <Film className="w-3.5 h-3.5 text-[#E5C472]" />
-                    <span>Create 9:16 Celebration Reel</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={recIncludeReel}
-                    onChange={(e) => setRecIncludeReel(e.target.checked)}
-                    className="accent-[#E5C472] w-4 h-4"
-                  />
-                </label>
+                {/* Delivery Timing: Send Now vs Schedule for Birthday */}
+                <div className="rounded-2xl bg-[#1A2121]/90 border border-white/10 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[#DCE4E0] flex items-center gap-1.5">
+                      <CalendarClock className="w-3.5 h-3.5 text-[#E5C472]" />
+                      <span>Delivery</span>
+                    </span>
+                    <div className="flex items-center gap-1 bg-[#121717] p-0.5 rounded-full border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setScheduleEnabled(false)}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition cursor-pointer ${
+                          !scheduleEnabled
+                            ? 'bg-[#2B2416] text-[#FFE59C] border border-[#D6B15E]/60'
+                            : 'text-[#8E9B96]'
+                        }`}
+                      >
+                        Send Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScheduleEnabled(true);
+                          if (birthdayMidnightPreset) {
+                            setScheduledLocal(birthdayMidnightPreset);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition cursor-pointer ${
+                          scheduleEnabled
+                            ? 'bg-[#2B2416] text-[#FFE59C] border border-[#D6B15E]/60'
+                            : 'text-[#8E9B96]'
+                        }`}
+                      >
+                        Schedule
+                      </button>
+                    </div>
+                  </div>
+
+                  {scheduleEnabled && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <input
+                        type="datetime-local"
+                        value={scheduledLocal}
+                        min={toLocalDatetimeInput(new Date())}
+                        onChange={(e) => setScheduledLocal(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#121717] border border-[#D6B15E]/35 text-xs text-[#F4F1EA] focus:outline-none focus:border-[#FFE08A]"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-[#9BA7A2] truncate">
+                          Delivers {formatScheduledLabel(scheduledLocal)}
+                        </span>
+                        {birthdayMidnightPreset && (
+                          <button
+                            type="button"
+                            onClick={() => setScheduledLocal(birthdayMidnightPreset)}
+                            className="shrink-0 text-[10px] font-semibold text-[#FFE59C] hover:underline cursor-pointer"
+                          >
+                            Birthday 12:00 AM
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <button
                   type="submit"
-                  className="w-full min-h-[42px] rounded-full bg-gradient-to-r from-[#E5C472] to-[#C69B3D] text-[#141007] font-bold text-xs uppercase tracking-[0.1em] flex items-center justify-center gap-1.5 shadow hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
+                  disabled={!activeRecFriend}
+                  className="w-full min-h-[42px] rounded-full bg-gradient-to-r from-[#E5C472] to-[#C69B3D] disabled:opacity-45 disabled:cursor-not-allowed text-[#141007] font-bold text-xs uppercase tracking-[0.1em] flex items-center justify-center gap-1.5 shadow hover:brightness-105 active:scale-[0.98] transition cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Hang Voice Wish on Tree</span>
+                  <span>
+                    {activeRecFriend
+                      ? `${scheduleEnabled ? 'Schedule' : 'Send'} ${
+                          wishMediaTab === 'video' && videoFile
+                            ? 'Video '
+                            : wishMediaTab === 'photo' && photoFile
+                            ? 'Photo '
+                            : wishMediaTab === 'audio' && recAudioUrl
+                            ? 'Audio '
+                            : ''
+                        }Wish for ${activeRecFriend.name}`
+                      : eligibleFriends.length > 0
+                      ? 'Select a Friend Above'
+                      : 'No Upcoming Occasion (15d)'}
+                  </span>
                 </button>
               </form>
             )}

@@ -101,11 +101,27 @@ export function warmWishTreeDuringIdle(): void {
   if (idleWarmStarted) return;
   idleWarmStarted = true;
 
-  // 1) Immediately warm the lightweight JS chunk + 61 KB Frame 0 poster (makes navigation instant!)
+  // 1) Immediately warm the lightweight JS chunks + 61 KB Wish Tree poster + sculpted Timeline/Capsule sprites
   void preloadWishTreePoster();
   void import('../components/WishTreeView').catch(() => {});
+  void import('../components/views/TimelineView').catch(() => {});
+  void import('../components/views/TimeCapsulesView').catch(() => {});
+  for (const src of [
+    '/assets/timeline-vine-segment.webp?v=1',
+    '/assets/timeline-vine-lit.webp?v=1',
+    '/assets/timeline-coin-frame.webp?v=1',
+    '/assets/time-capsule-relic.webp?v=8',
+    '/assets/time-capsule-360-q0.webp?v=1',
+    '/assets/time-capsule-360-q1.webp?v=1',
+    '/assets/time-capsule-360-q2.webp?v=1',
+    '/assets/time-capsule-360-q3.webp?v=1',
+  ]) {
+    const im = new Image();
+    im.decoding = 'async';
+    im.src = src;
+  }
 
-  // 2) Warm the compressed 120-frame turntable binary lazily unless user enabled Data Saver
+  // 2) Warm the compressed 120-frame Wish Tree turntable binary lazily unless user enabled Data Saver
   const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   if (!conn?.saveData) {
     window.setTimeout(() => {

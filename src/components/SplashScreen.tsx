@@ -23,6 +23,8 @@ import {
   type CoinPillPlacement,
 } from '../data/groveGeometry';
 import { BrandLogo } from './BrandLogo';
+import { FriendGroveMessengerIcon } from './FriendGroveMessengerIcon';
+import { PhotoCropModal } from './PhotoCropModal';
 import { Button } from './ui/primitives';
 import type { CoinOriginMetrics } from './CoinFlipStage3D';
 import { CornerMedallions3DLayer } from './CornerMedallions3DLayer';
@@ -33,6 +35,7 @@ import {
 } from './BranchGlowCanvas';
 import { HOME_BRANCH_GLOW_CROPS, HOME_CENTER_GLOW_CROP } from '../data/glowCrops';
 import { LANTERN_SPIN_SPRITE_SRC } from '../data/wishes';
+import { createServerInviteCode, joinBackendSession } from '../lib/apiClient';
 import { getDevicePerfProfile } from '../lib/perfTier';
 
 // Lazy-load Three.js (CoinFlipStage3D) & GSAP Cluster Stage so initial Android/iOS startup has 0ms 3D/GLB lag!
@@ -46,17 +49,29 @@ const LazyClusterMedallionStage3D = lazy(() =>
 export interface SplashScreenProps {
   /** False when user swiped bottom lantern to another mode (suspends Home rAF & frees bitmap VRAM!) */
   isActive?: boolean;
+  /** True only after user completes mandatory Name + Date of Birth registration */
+  isRegistered: boolean;
+  /** True while the top-level mandatory RegistrationGateModal is visible */
+  registrationOpen?: boolean;
   identity: DeviceIdentity;
   friends: Friend[];
   clusters: ClusterGroup[];
-  activeOverlayTab: number;
-  onSelectOverlayTab: (tabIdx: number) => void;
-  onSaveProfile: (profile: { displayName: string; dateOfBirth: string; avatarUrl?: string }) => void;
+  onSaveProfile: (profile: {
+    displayName: string;
+    dateOfBirth: string;
+    avatarUrl?: string;
+    passkeyCredentialId?: string;
+    passkeyCreatedAt?: string;
+    passkeyRpId?: string;
+    prfKeyBase64?: string;
+  }) => void;
   onSaveCluster: (cluster: ClusterGroup) => void;
   onSaveFriend: (friend: Friend) => void;
   onDeleteFriend: (id: string) => void;
-  onBookGift: (friendId: string) => void;
   onOpenChat: (friendId: string) => void;
+  onOpenGifting?: (friendId: string) => void;
+  onOpenMessenger: () => void;
+  unreadChatCount?: number;
   onSettledChange?: (settled: boolean) => void;
   onFullscreenOverlayChange?: (open: boolean) => void;
   onIntroChunksProgress?: (loaded: number, total: number) => void;
@@ -106,6 +121,8 @@ function smoothIn(p: number, start: number, end: number): number {
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   isActive = true,
+  isRegistered,
+  registrationOpen = false,
   identity,
   friends,
   clusters,
@@ -113,8 +130,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   onSaveCluster,
   onSaveFriend,
   onDeleteFriend,
-  onBookGift,
   onOpenChat,
+  onOpenGifting,
+  onOpenMessenger,
+  unreadChatCount = 0,
   onSettledChange,
   onFullscreenOverlayChange,
   onIntroChunksProgress,
@@ -213,6 +232,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   );
   const [profileDob, setProfileDob] = useState(identity.dateOfBirth || '');
   const [profileAvatar, setProfileAvatar] = useState<string | undefined>(identity.avatarUrl);
+  const [pendingProfileCropSrc, setPendingProfileCropSrc] = useState<string | null>(null);
   const [copiedCircleLink, setCopiedCircleLink] = useState(false);
 
   useEffect(() => {
@@ -227,7 +247,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   }, [atEndInteractive, onSettledChange]);
 
   const anyFullscreenChildOpen = Boolean(
-    activeCoin || activeCluster || centerModalOpen || namingCluster
+    registrationOpen || activeCoin || activeCluster || centerModalOpen || namingCluster
   );
   useEffect(() => {
     onFullscreenOverlayChange?.(anyFullscreenChildOpen);
@@ -244,7 +264,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   const interactiveLayerRef = useRef<HTMLDivElement | null>(null);
   const settledPlateRef = useRef<HTMLImageElement | null>(null);
   const scrollPromptRef = useRef<HTMLDivElement | null>(null);
-  const progressFillRef = useRef<HTMLDivElement | null>(null);
   const autoScrollRafRef = useRef<number | null>(null);
   const autoScrollActiveRef = useRef(false);
   const introTapRef = useRef<{ x: number; y: number } | null>(null);
@@ -340,7 +359,19 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     glowCanvasRef.current?.triggerBranchIgnition(slotIdx, false);
   };
 
-  const isRegistered = Boolean(identity.displayName && identity.displayName !== 'You');
+  const isRegisteredRef = useRef<boolean>(isRegistered);
+  isRegisteredRef.current = isRegistered;
+  const registrationOpenRef = useRef<boolean>(registrationOpen);
+  registrationOpenRef.current = registrationOpen;
+  const syncContainRectRef = useRef<() => void>(() => {});
+  const snapToSettledEndRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (interactiveLayerRef.current) {
+      interactiveLayerRef.current.style.pointerEvents =
+        atEndInteractive && isRegistered ? 'auto' : 'none';
+    }
+  }, [atEndInteractive, isRegistered]);
 
   // Keep interactive coin overlay 100% pixel-aligned with the object-contain 720x1280 canvas so ALL 8 coins stay unclipped on tall iPhones!
   useEffect(() => {
@@ -351,17 +382,52 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     const syncContainRect = () => {
       const sw = stage.clientWidth;
       const sh = stage.clientHeight;
-      if (sw <= 0 || sh <= 0) return;
+      if (sw < 160 || sh < 240) return;
       const scale = Math.min(sw / 720, sh / 1280);
       overlay.style.width = `${(720 * scale).toFixed(1)}px`;
       overlay.style.height = `${(1280 * scale).toFixed(1)}px`;
     };
+    syncContainRectRef.current = syncContainRect;
 
     syncContainRect();
     const ro = new ResizeObserver(syncContainRect);
     ro.observe(stage);
-    return () => ro.disconnect();
+    window.addEventListener('resize', syncContainRect);
+    window.visualViewport?.addEventListener('resize', syncContainRect);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', syncContainRect);
+      window.visualViewport?.removeEventListener('resize', syncContainRect);
+    };
   }, []);
+
+  // Recover full viewport & settled 3D circle cleanly right after mobile Registration / Passkey sheet / keyboard closes
+  useEffect(() => {
+    if (!isRegistered || registrationOpen) return;
+    const recover = () => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+      syncContainRectRef.current();
+      if (targetProgressRef.current >= 0.85 || atEndInteractive) {
+        snapToSettledEndRef.current();
+      }
+    };
+    recover();
+    const t1 = window.setTimeout(recover, 140);
+    const t2 = window.setTimeout(recover, 420);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        window.setTimeout(recover, 60);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [isRegistered, registrationOpen, atEndInteractive]);
 
   // APPLE.COM-STYLE PROGRESSIVE 12-CHUNK + SLIDING-WINDOW HARDWARE-JPEG CANVAS ENGINE
   // - 100% pure original 720x1280 photorealistic frames (ZERO minterpolate blur, ZERO fake 3D plastic!)
@@ -381,7 +447,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
     // Compressed JPEG Blobs for all 360 frames (~16.7 MB compressed in memory — tiny!)
     const blobs: Array<Blob | null> = new Array(TOTAL_FRAMES).fill(null);
-    const chunkState: Array<'idle' | 'loading' | 'done'> = new Array(CHUNK_COUNT).fill('idle');
+    const chunkState: Array<'idle' | 'loading' | 'done' | 'failed'> = new Array(CHUNK_COUNT).fill('idle');
+    const chunkFailures: number[] = new Array(CHUNK_COUNT).fill(0);
 
     // Adaptive sliding-window decoded ImageBitmap cache tuned per hardware tier (zero quality loss, zero Android GPU tile thrashing!)
     const perf = getDevicePerfProfile();
@@ -560,7 +627,10 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             }
           })
           .catch(() => {
-            if (!cancelled) chunkState[nextIdx] = 'idle';
+            if (!cancelled) {
+              chunkFailures[nextIdx] += 1;
+              chunkState[nextIdx] = chunkFailures[nextIdx] >= 2 ? 'failed' : 'idle';
+            }
           })
           .finally(() => {
             activeFetches--;
@@ -590,10 +660,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
       const isEndNow = p >= 0.87;
       setAtEndInteractive((prev) => (prev === isEndNow ? prev : isEndNow));
-
-      if (progressFillRef.current) {
-        progressFillRef.current.style.transform = `scaleX(${p.toFixed(4)})`;
-      }
 
       // Chapter 1 (0%..22%): "ISN'T JUST A CIRCLE."
       const w1 = smoothWindow(p, -0.05, 0.0, 0.14, 0.23);
@@ -639,7 +705,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       const wEnd = smoothIn(p, 0.85, 0.96);
       if (interactiveLayerRef.current) {
         interactiveLayerRef.current.style.opacity = wEnd.toFixed(3);
-        interactiveLayerRef.current.style.pointerEvents = p >= 0.87 ? 'auto' : 'none';
+        interactiveLayerRef.current.style.pointerEvents =
+          p >= 0.87 && isRegisteredRef.current ? 'auto' : 'none';
       }
       // Crossfade seamlessly onto the native 1080x1920 settled studio plate once frame 359 locks in
       if (settledPlateRef.current) {
@@ -724,11 +791,58 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       }
     };
 
+    const snapToSettledEnd = () => {
+      const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+      scroller.scrollTop = maxScroll;
+      targetProgressRef.current = 1;
+      smoothP = 1;
+      lastDomP = 1;
+      updateDOMOverlays(1);
+      syncContainRectRef.current();
+      lastDrawnFrame = -1;
+      wakeLoop();
+    };
+    snapToSettledEndRef.current = snapToSettledEnd;
+
+    let lastClientH = scroller.clientHeight;
+    let suppressResizeScrollUntil = 0;
+
     const onScroll = () => {
+      // Ignore synthetic scroll clamping triggered while the mobile keyboard / OS date picker / Passkey sheet resizes the viewport!
+      if (registrationOpenRef.current || performance.now() < suppressResizeScrollUntil) {
+        if (targetProgressRef.current >= 0.85) {
+          const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+          if (Math.abs(scroller.scrollTop - maxScroll) > 2) {
+            scroller.scrollTop = maxScroll;
+          }
+          targetProgressRef.current = 1;
+        }
+        return;
+      }
       const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
       targetProgressRef.current = clamp01(scroller.scrollTop / maxScroll);
       wakeLoop();
     };
+
+    const scrollerResizeObserver = new ResizeObserver(() => {
+      const nextH = scroller.clientHeight;
+      if (nextH === lastClientH || nextH <= 0) return;
+      lastClientH = nextH;
+      suppressResizeScrollUntil = performance.now() + 260;
+      const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+      // Preserve current scroll progress ratio (especially pinned at 1.0 settled circle) across any mobile viewport resize!
+      const pinnedP = targetProgressRef.current >= 0.87 ? 1 : targetProgressRef.current;
+      scroller.scrollTop = pinnedP * maxScroll;
+      targetProgressRef.current = pinnedP;
+      if (pinnedP >= 0.99) {
+        smoothP = 1;
+        lastDomP = 1;
+        updateDOMOverlays(1);
+      }
+      syncContainRectRef.current();
+      wakeLoop();
+    });
+    scrollerResizeObserver.observe(scroller);
 
     scroller.addEventListener('scroll', onScroll, { passive: true });
     wakeLoop();
@@ -736,6 +850,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     return () => {
       cancelled = true;
       abortCtrl.abort();
+      scrollerResizeObserver.disconnect();
       scroller.removeEventListener('scroll', onScroll);
       window.cancelAnimationFrame(rafId);
       for (const bmp of bitmaps.values()) {
@@ -869,9 +984,13 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') setProfileAvatar(reader.result);
+      if (typeof reader.result === 'string') {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        setPendingProfileCropSrc(reader.result);
+      }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleSaveCenterProfile = (e: React.FormEvent) => {
@@ -885,15 +1004,39 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   };
 
   const handleCopyCircleInvite = async () => {
-    const hostName = profileName.trim() || identity.displayName || 'Friend';
-    const url = `${window.location.origin}/?circle=${encodeURIComponent(hostName)}`;
+    const hostName = (profileName.trim() || identity.displayName || 'Friend').trim();
+    const firstEmptyIdx = orderedSlots.findIndex((f) => !f);
     try {
-      await navigator.clipboard.writeText(url);
+      await joinBackendSession(identity);
+      const created = await createServerInviteCode({
+        slotIndex: firstEmptyIdx >= 0 ? firstEmptyIdx : undefined,
+      });
+      const params = new URLSearchParams({
+        join: created.code,
+        from: hostName,
+        circle: 'Inner Circle',
+      });
+      const inviteUrl = `${window.location.origin}/?${params.toString()}`;
+      const inviteText = `${hostName} invites you to their Inner Circle on Friend Grove — tap this link to join: ${inviteUrl}`;
+      try {
+        await navigator.clipboard.writeText(inviteText);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = inviteText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedCircleLink(true);
+      onToast('Invite link copied — friend will be added when they tap it');
+      window.setTimeout(() => setCopiedCircleLink(false), 2400);
     } catch {
-      // ignore
+      onToast('Could not create invite link — make sure server is running');
     }
-    setCopiedCircleLink(true);
-    window.setTimeout(() => setCopiedCircleLink(false), 2400);
   };
 
   return (
@@ -902,10 +1045,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
       style={{ visibility: isActive ? 'visible' : 'hidden' }}
       className="absolute inset-0 z-10 bg-[#181C1C] text-[#F4F1EA] overflow-hidden select-none"
     >
-      {/* Short-Swipe Native Scroll Driver Container */}
+      {/* Short-Swipe Native Scroll Driver Container (locked while registration modal is open) */}
       <div
         ref={scrollerRef}
-        className="w-full h-full overflow-y-auto overflow-x-hidden overscroll-y-contain no-scrollbar relative"
+        className={`w-full h-full overflow-x-hidden overscroll-y-contain no-scrollbar relative ${
+          registrationOpen ? 'overflow-y-hidden' : 'overflow-y-auto'
+        }`}
       >
         {/* Sticky 100% Viewport Studio Stage */}
         <div
@@ -1149,9 +1294,9 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
                   );
                 })}
 
-                {/* 4 LIVE ROTATING 3D BLENDER CORNER CLUSTER MEDALLIONS (Unnamed by default — user names each circle!) */}
+                {/* 4 LIVE ROTATING 3D BLENDER CORNER CLUSTER MEDALLIONS (locked until user registers!) */}
                 <CornerMedallions3DLayer
-                  visible={atEndInteractive}
+                  visible={atEndInteractive && isRegistered}
                   hiddenClusterId={activeCluster?.clusterId ?? null}
                   clusters={clusters}
                   friends={friends}
@@ -1183,8 +1328,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             }}
           />
 
-          {/* Oryzo Technical Registration Crosshairs (+) */}
-          <div className="absolute inset-x-4 top-13 bottom-16 pointer-events-none z-[6] border border-white/[0.04] rounded-2xl">
+          {/* Oryzo Technical Registration Crosshairs (+) — zero border line over outer medallions */}
+          <div className="absolute inset-x-4 top-13 bottom-16 pointer-events-none z-[6]">
             <span className="absolute -top-1.5 -left-1 text-[10px] font-mono text-white/25 leading-none">+</span>
             <span className="absolute -top-1.5 -right-1 text-[10px] font-mono text-white/25 leading-none">+</span>
             <span className="absolute -bottom-1.5 -left-1 text-[10px] font-mono text-white/25 leading-none">+</span>
@@ -1197,76 +1342,79 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             className="absolute left-1/2 top-[49%] z-[6] w-[260px] h-[260px] rounded-full border border-dashed border-[#D6B15E]/35 pointer-events-none opacity-0"
           />
 
-          {/* Top Bar — Symmetric Studio Header + Chapter Dots (iOS & Android PWA safe-area aware) */}
-          <header className="relative z-20 flex items-center justify-between gap-2 px-4 pt-[max(1rem,calc(env(safe-area-inset-top,0px)+0.75rem))] pb-2">
+          {/* Top Bar — Elevated Studio Header (personalized Welcome when registered; 3D Messenger icon ONLY after registration) */}
+          <header className="relative z-20 flex items-center justify-between gap-2 px-4 pt-[max(0.45rem,calc(env(safe-area-inset-top,0px)+0.25rem))] pb-0.5 min-h-[44px]">
             <button
               type="button"
-              onClick={() => jumpToChapter(0)}
-              className="flex items-center gap-1.5 min-w-0 shrink-0 cursor-pointer"
-              title="Scroll to top"
+              onClick={() => isRegistered && jumpToChapter(0)}
+              className={`flex flex-col items-start min-w-0 shrink-0 ${
+                isRegistered ? 'cursor-pointer' : 'cursor-default'
+              }`}
+              title={isRegistered ? 'Scroll to top' : 'Friend Grove'}
             >
-              <span className="font-bold tracking-[0.16em] text-[12px] text-[#F4F1EA] whitespace-nowrap">
-                FRIEND GROVE
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`font-bold text-[#F4F1EA] whitespace-nowrap transition-all duration-300 ${
+                    atEndInteractive
+                      ? 'text-[13.5px] tracking-[0.18em]'
+                      : 'text-[17px] tracking-[0.22em]'
+                  }`}
+                >
+                  FRIEND GROVE
+                </span>
+                {chunksLoaded < CHUNK_COUNT && (
+                  <span className="text-[9px] font-mono text-[#D6B15E]/75">
+                    {Math.round((chunksLoaded / CHUNK_COUNT) * 100)}%
+                  </span>
+                )}
               </span>
-              {chunksLoaded < CHUNK_COUNT && (
-                <span className="text-[9px] font-mono text-[#D6B15E]/75">
-                  {Math.round((chunksLoaded / CHUNK_COUNT) * 100)}%
+              {atEndInteractive && isRegistered && (
+                <span className="text-[10.5px] font-medium text-[#E5C472]/95 leading-tight tracking-[-0.01em] truncate max-w-[200px]">
+                  Welcome, {identity.displayName}
                 </span>
               )}
             </button>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <div className="h-7 flex items-center gap-1 bg-black/40 backdrop-blur-md border border-white/10 rounded-full px-2.5">
-                {([0, 1, 2, 3] as const).map((idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => jumpToChapter(idx)}
-                    aria-label={`Jump to scene ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      activeChapter === idx
-                        ? 'w-4 bg-[#D6B15E]'
-                        : 'w-1.5 bg-white/25 hover:bg-white/50'
-                    }`}
-                  />
-                ))}
-              </div>
-
-              {!atEndInteractive && (
-                <button
-                  type="button"
-                  onClick={() => jumpToChapter(3)}
-                  className="h-7 px-3 rounded-full bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-[10px] font-mono uppercase tracking-[0.12em] text-[#F4F1EA] flex items-center gap-1.5 transition cursor-pointer shrink-0"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#D6B15E]" />
-                  <span>CIRCLE</span>
-                </button>
+            <div className="flex items-center shrink-0">
+              {atEndInteractive && isRegistered && (
+                <FriendGroveMessengerIcon
+                  unreadCount={unreadChatCount}
+                  size="sm"
+                  onClick={onOpenMessenger}
+                  className="fg-chrome-reveal"
+                />
               )}
             </div>
           </header>
 
-          {/* Top Scroll Progress Hairline */}
-          <div className="relative z-20 mx-4 h-[1px] bg-white/10 overflow-hidden">
-            <div
-              ref={progressFillRef}
-              className="w-full h-full bg-gradient-to-r from-[#52B07A] via-[#D6B15E] to-[#F4F1EA] origin-left"
-              style={{ transform: 'scaleX(0)' }}
-            />
-          </div>
-
           {/* Middle Stage Copy Layers (Chapters 1, 2, 3) */}
           <div className="relative z-10 flex-1 flex flex-col justify-between px-7 py-4 pointer-events-none">
             <div className="relative min-h-[110px]">
-              {/* Chapter 1 Headline */}
+              {/* Chapter 1 Headline — Personalized Welcome Back for Registered Users */}
               <div ref={ch1HeadRef} className="absolute inset-x-0 top-1">
-                <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#D6B15E] mb-1.5">
-                  01 / THE SANCTUARY MEDALLION
-                </p>
-                <h1 className="text-[28px] leading-[1.04] font-semibold tracking-[-0.03em] text-[#F4F1EA]">
-                  ISN&apos;T JUST
-                  <br />
-                  <span className="text-[#D6B15E]">A CIRCLE.</span>
-                </h1>
+                {isRegistered ? (
+                  <>
+                    <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#D6B15E] mb-1.5">
+                      WELCOME BACK · FRIEND GROVE
+                    </p>
+                    <h1 className="text-[30px] leading-[1.04] font-bold tracking-[-0.032em] text-[#F4F1EA]">
+                      Welcome,
+                      <br />
+                      <span className="text-[#D6B15E]">{identity.displayName}.</span>
+                    </h1>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#D6B15E] mb-1.5">
+                      01 / THE SANCTUARY MEDALLION
+                    </p>
+                    <h1 className="text-[28px] leading-[1.04] font-semibold tracking-[-0.03em] text-[#F4F1EA]">
+                      ISN&apos;T JUST
+                      <br />
+                      <span className="text-[#D6B15E]">A CIRCLE.</span>
+                    </h1>
+                  </>
+                )}
               </div>
 
               {/* Chapter 2 Headline */}
@@ -1295,7 +1443,9 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               {/* Chapter 1 Bottom Subtitle */}
               <div ref={ch1SubRef} className="text-center px-2 pb-5">
                 <p className="text-[12px] leading-relaxed text-[#F4F1EA]/75">
-                  Friend Grove isn&apos;t a public feed. Press anywhere to watch your close circle take root.
+                  {isRegistered
+                    ? `Your private sanctuary is ready, ${identity.displayName}. Press anywhere to enter your circle.`
+                    : 'Friend Grove isn\u2019t a public feed. Press anywhere to register and enter your close circle.'}
                 </p>
               </div>
 
@@ -1304,7 +1454,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
                 <p className="text-[10px] font-mono uppercase leading-[1.45] tracking-[0.08em] text-[#F4F1EA] bg-[#101414]/65 backdrop-blur-sm border border-white/10 rounded-xl px-2.5 py-2 shadow-lg">
                   *NO PASSWORDS OR PUBLIC FEEDS.
                   <br />
-                  CRADLED LOCALLY ON YOUR DEVICE &amp; PROTECTED BY YOUR PRIMARY FRIEND.
+                  CRADLED LOCALLY ON YOUR DEVICE &amp; ENCRYPTED WITH YOUR OWN KEY.
                 </p>
               </div>
             </div>
@@ -1333,8 +1483,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         <div className="w-full h-[250%] pointer-events-none" />
       </div>
 
-      {/* CENTER MEDALLION REGISTRATION & INVITE MODAL */}
-      {centerModalOpen && (
+      {/* CENTER MEDALLION PROFILE EDITOR & INVITE MODAL (registered users only) */}
+      {isRegistered && centerModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1346,7 +1496,13 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         >
           <form
             onSubmit={handleSaveCenterProfile}
-            className="w-full bg-[#181D1D] border-t border-[#D6B15E]/35 rounded-t-[28px] px-5 pt-3.5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+1rem))] space-y-4 max-h-[90%] overflow-y-auto shadow-[0_-20px_60px_rgba(0,0,0,0.9)]"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              paddingBottom:
+                'calc(max(1.5rem, env(safe-area-inset-bottom, 0px) + 1rem) + var(--fg-kb-inset, 0px))',
+            }}
+            className="w-full select-text bg-[#181D1D] border-t border-[#D6B15E]/35 rounded-t-[28px] px-5 pt-3.5 space-y-4 max-h-[90%] overflow-y-auto no-scrollbar shadow-[0_-20px_60px_rgba(0,0,0,0.9)]"
           >
             <div className="w-9 h-1 rounded-full bg-white/20 mx-auto" />
 
@@ -1434,7 +1590,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             <div className="p-3 rounded-2xl bg-[#222828]/80 border border-white/10 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-[#F4F1EA]">
-                  Invite Friends to Your 8 Brass Coins ({friends.length}/8 Filled)
+                  Invite Friends to Your 8 Brass Coins ({orderedSlots.filter(Boolean).length}/8 Filled)
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1471,6 +1627,19 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
         </div>
       )}
 
+      {pendingProfileCropSrc && (
+        <PhotoCropModal
+          imageSrc={pendingProfileCropSrc}
+          title="Crop Your Profile Photo"
+          subtitle="Friends in your circle will automatically see this photo"
+          onCancel={() => setPendingProfileCropSrc(null)}
+          onApply={(cropped) => {
+            setProfileAvatar(cropped);
+            setPendingProfileCropSrc(null);
+          }}
+        />
+      )}
+
       {/* BLENDER 3D BRASS COIN FLIP & ZOOM-TO-CAMERA EDITOR (lazy-loaded so startup stays instant!) */}
       {activeCoin && (
         <Suspense fallback={null}>
@@ -1479,6 +1648,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             friend={activeCoin.friend}
             origin={activeCoin.origin}
             hostDisplayName={identity.displayName}
+            identity={identity}
             onCloseComplete={() => setActiveCoin(null)}
             onSave={(savedFriend, ignite) => {
               const targetSlot = activeCoin.slotIndex;
@@ -1490,47 +1660,58 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               setActiveCoin(null);
               onDeleteFriend(id);
             }}
-            onBookGift={(id) => {
-              setActiveCoin(null);
-              onBookGift(id);
-            }}
             onOpenChat={(id) => {
               setActiveCoin(null);
               onOpenChat(id);
             }}
+            onOpenGifting={
+              onOpenGifting
+                ? (id) => {
+                    setActiveCoin(null);
+                    onOpenGifting(id);
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}
 
-      {/* QUICK NAME MODAL FOR AN UNNAMED CORNER 3D CIRCLE */}
+      {/* QUICK NAME MODAL FOR AN UNNAMED CORNER 3D CIRCLE — upper-floating card ALWAYS stays cleanly above Android & iOS keyboards! */}
       {namingCluster && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Name this 3D group circle"
-          className="absolute inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end justify-center"
+          className="absolute inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-start justify-center px-4 pt-[max(4.5rem,calc(env(safe-area-inset-top,0px)+3.25rem))] pb-6 overflow-y-auto no-scrollbar"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setNamingCluster(null);
+            if (e.target === e.currentTarget) {
+              (document.activeElement as HTMLElement | null)?.blur?.();
+              setNamingCluster(null);
+            }
           }}
         >
           <form
             onSubmit={handleSubmitQuickRename}
-            className="w-full bg-[#181D1D] border-t border-[#D6B15E]/35 rounded-t-[28px] px-5 pt-3.5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+1rem))] space-y-4 shadow-[0_-20px_60px_rgba(0,0,0,0.9)]"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-full max-w-[380px] select-text bg-[#181D1D] border border-[#D6B15E]/38 rounded-[28px] px-5 pt-4 pb-5 space-y-4 shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
           >
-            <div className="w-9 h-1 rounded-full bg-white/20 mx-auto" />
             <div className="flex items-center justify-between">
               <div>
                 <span className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#D6B15E]">
                   EXTERNAL CIRCLE · UP TO 16 FRIENDS
                 </span>
-                <h3 className="fg-serif text-xl font-semibold text-[#F4F1EA]">
+                <h3 className="fg-serif text-xl font-bold text-[#F4F1EA]">
                   Name This Circle
                 </h3>
               </div>
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setNamingCluster(null)}
+                onClick={() => {
+                  (document.activeElement as HTMLElement | null)?.blur?.();
+                  setNamingCluster(null);
+                }}
                 aria-label="Close"
               >
                 <X className="w-4 h-4" />
@@ -1539,12 +1720,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             <div>
               <input
                 type="text"
+                enterKeyHint="done"
                 value={namingDraft}
                 onChange={(e) => setNamingDraft(e.target.value)}
                 placeholder="Type any circle name..."
                 maxLength={22}
-                autoFocus
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-[#222828] border border-white/15 text-sm text-[#F4F1EA] placeholder:text-[#707C77] focus:outline-none focus:border-[#D6B15E]"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-[#222828] border border-white/15 text-base text-[#F4F1EA] placeholder:text-[#707C77] focus:outline-none focus:border-[#D6B15E] select-text"
               />
             </div>
             <Button type="submit" variant="primary" size="lg" className="w-full">
@@ -1569,8 +1750,18 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               onSaveCluster={onSaveCluster}
               onSaveFriend={onSaveFriend}
               onDeleteFriend={onDeleteFriend}
-              onBookGift={onBookGift}
-              onOpenChat={onOpenChat}
+              onOpenChat={(id) => {
+                setActiveCluster(null);
+                onOpenChat(id);
+              }}
+              onOpenGifting={
+                onOpenGifting
+                  ? (id) => {
+                      setActiveCluster(null);
+                      onOpenGifting(id);
+                    }
+                  : undefined
+              }
               onToast={onToast}
               onExitComplete={() => setActiveCluster(null)}
             />

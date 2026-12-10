@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: friend_grove
+      POSTGRES_USER: friend_grove
+      POSTGRES_PASSWORD: friend_grove_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U friend_grove -d friend_grove"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+      APP_SECRET: replace-this-docker-secret-with-a-long-random-value
+      DATABASE_URL: postgres://friend_grove:friend_grove_dev_password@postgres:5432/friend_grove
+      MEDIA_STORAGE_DIR: /app/data/media
+    ports:
+      - "8080:8080"
+    volumes:
+      - encrypted_media:/app/data/media
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "3000:8080"
+
+volumes:
+  pg_data:
+  encrypted_media:

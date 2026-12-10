@@ -14,9 +14,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Friend } from '../types';
+import type { DeviceIdentity, Friend } from '../types';
 import { BUDDED_COIN_SLOTS } from '../data/groveGeometry';
 import { createIllustratedAvatar } from '../data/catalog';
+import { createServerInviteCode, joinBackendSession } from '../lib/apiClient';
 import { getDevicePerfProfile } from '../lib/perfTier';
 import {
   acquireCoinWebGLStage,
@@ -32,6 +33,7 @@ import {
   type CoinWebGLSession,
 } from '../lib/coinWebGLPool';
 import { Button } from './ui/primitives';
+import { PhotoCropModal } from './PhotoCropModal';
 
 export {
   createDarkStudioEnvironment,
@@ -55,11 +57,12 @@ export interface CoinFlipStage3DProps {
   clusterId?: string;
   clusterName?: string;
   hostDisplayName?: string;
+  identity?: DeviceIdentity;
   onCloseComplete: () => void;
   onSave: (friend: Friend, igniteBranch: boolean) => void;
   onDelete?: (id: string) => void;
-  onBookGift: (friendId: string) => void;
   onOpenChat: (friendId: string) => void;
+  onOpenGifting?: (friendId: string) => void;
 }
 
 export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
@@ -69,11 +72,12 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
   clusterId,
   clusterName,
   hostDisplayName,
+  identity,
   onCloseComplete,
   onSave,
   onDelete,
-  onBookGift,
   onOpenChat,
+  onOpenGifting,
 }) => {
   const slotSpec = clusterId
     ? {
@@ -88,19 +92,22 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [name, setName] = useState(friend?.name ?? '');
-  const [birthday, setBirthday] = useState(() => {
-    if (friend?.birthday) return friend.birthday;
-    const d = new Date();
-    d.setDate(d.getDate() + 10);
-    return d.toISOString().slice(0, 10);
-  });
+  const [birthday, setBirthday] = useState<string>(friend?.birthday ?? '');
   const [anniversary, setAnniversary] = useState(
     friend?.anniversary ?? new Date().toISOString().slice(0, 10)
   );
   // Empty slot starts with no custom photo so the authentic radial-brushed brass dish is visible until user uploads or saves
   const [photo, setPhoto] = useState<string>(friend?.photo ?? '');
+  const [customPhotoOverride, setCustomPhotoOverride] = useState<boolean>(
+    Boolean(friend?.customPhoto)
+  );
+  const [pendingCropSrc, setPendingCropSrc] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [inviteSent, setInviteSent] = useState(Boolean(friend?.invitedAt));
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const mintedCodeRef = useRef<string | null>(null);
+  const mintPromiseRef = useRef<Promise<string | null> | null>(null);
   const [isShowingBack, setIsShowingBack] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [panelVisible, setPanelVisible] = useState(false);
@@ -370,6 +377,7 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
         if (disposed || !rootEl) return;
         const w = Math.max(1, rootEl.clientWidth);
         const h = Math.max(1, rootEl.clientHeight);
+        // Always update camera aspect & renderer size so 3D coin never squashes when mobile keyboard resizes viewport!
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
@@ -378,6 +386,7 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
           coinGroupRef.current.position.y = animStateRef.current.heroY;
           coinGroupRef.current.scale.setScalar(animStateRef.current.heroScale);
         }
+        renderer.render(scene, camera);
       });
       ro.observe(rootEl);
 
@@ -437,6 +446,8 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
   const flyBackAndFinish = useCallback(
     (afterReturn: () => void) => {
       if (isClosing) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      window.scrollTo(0, 0);
       setIsClosing(true);
       setPanelVisible(false);
 
@@ -594,41 +605,134 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        const nextUrl = reader.result;
-        setPhoto(nextUrl);
-        applyCoinTexture(nextUrl, true);
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        setPendingCropSrc(reader.result);
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
-  const buildInvitePayload = () => {
-    const sender = (hostDisplayName && hostDisplayName !== 'You' ? hostDisplayName : 'Roshan').trim();
-    const circleLabel = clusterId ? `${clusterName || 'Group'} circle` : 'Inner Circle';
-    const inviteCode = `FGR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const inviteUrl = `${window.location.origin}/?join=${inviteCode}&circle=${encodeURIComponent(
-      circleLabel
-    )}&branch=${slotIndex + 1}`;
-    const inviteText = `${sender} invites you to his ${circleLabel} on Friend Grove — accept by clicking this link: ${inviteUrl}`;
-    return { inviteUrl, inviteText };
-  };
+  const ensureServerInviteCode = useCallback(async (): Promise<string | null> => {
+    if (mintedCodeRef.current) return mintedCodeRef.current;
+    if (mintPromiseRef.current) return mintPromiseRef.current;
+
+    const promise = (async () => {
+      try {
+        if (identity) {
+          await joinBackendSession(identity);
+        }
+        const created = await createServerInviteCode({
+          slotIndex,
+          clusterId,
+          clusterName,
+          friendHint: name.trim() || friend?.name || undefined,
+        });
+        mintedCodeRef.current = created.code;
+        return created.code;
+      } catch {
+        return null;
+      } finally {
+        mintPromiseRef.current = null;
+      }
+    })();
+
+    mintPromiseRef.current = promise;
+    return promise;
+  }, [identity, slotIndex, clusterId, clusterName, name, friend?.name]);
+
+  // Pre-mint a real server FGR-XXXXXX invite code while the 3D coin flips in,
+  // so tapping WhatsApp or Copy Invite works synchronously with zero popup blocking on mobile!
+  useEffect(() => {
+    if (friend?.joined) return;
+    void ensureServerInviteCode();
+  }, [ensureServerInviteCode, friend?.joined]);
+
+  const formatInvitePayload = useCallback(
+    (inviteCode: string) => {
+      const sender = (
+        hostDisplayName && hostDisplayName !== 'You'
+          ? hostDisplayName
+          : identity?.displayName && identity.displayName !== 'You'
+          ? identity.displayName
+          : 'Friend'
+      ).trim();
+      const circleLabel = clusterId ? `${clusterName || 'Group'} circle` : 'Inner Circle';
+      const params = new URLSearchParams({
+        join: inviteCode,
+        from: sender,
+        circle: circleLabel,
+      });
+      const inviteUrl = `${window.location.origin}/?${params.toString()}`;
+      const inviteText = `${sender} invites you to their ${circleLabel} on Friend Grove — tap this link to join: ${inviteUrl}`;
+      return { inviteUrl, inviteText };
+    },
+    [hostDisplayName, identity?.displayName, clusterId, clusterName]
+  );
 
   const handleCopyInvite = async () => {
-    const { inviteText } = buildInvitePayload();
+    setInviteError(null);
+    setInviteBusy(true);
     try {
-      await navigator.clipboard.writeText(inviteText);
-    } catch {
-      // ignore clipboard fallback
+      const code = await ensureServerInviteCode();
+      if (!code) {
+        setInviteError('Server unreachable — make sure the Friend Grove server is running.');
+        return;
+      }
+      const { inviteText } = formatInvitePayload(code);
+      try {
+        await navigator.clipboard.writeText(inviteText);
+      } catch {
+        // Fallback clipboard copy for mobile WebViews
+        const ta = document.createElement('textarea');
+        ta.value = inviteText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedInvite(true);
+      setInviteSent(true);
+      window.setTimeout(() => setCopiedInvite(false), 2400);
+    } finally {
+      setInviteBusy(false);
     }
-    setCopiedInvite(true);
-    setInviteSent(true);
-    window.setTimeout(() => setCopiedInvite(false), 2400);
   };
 
-  const handleWhatsAppInvite = () => {
-    const { inviteText } = buildInvitePayload();
-    setInviteSent(true);
-    window.open(`https://wa.me/?text=${encodeURIComponent(inviteText)}`, '_blank', 'noopener,noreferrer');
+  const handleWhatsAppInvite = async () => {
+    setInviteError(null);
+    // Synchronous open when pre-minted code is already ready (immune to iOS Safari popup blocker!)
+    if (mintedCodeRef.current) {
+      const { inviteText } = formatInvitePayload(mintedCodeRef.current);
+      setInviteSent(true);
+      window.open(
+        `https://wa.me/?text=${encodeURIComponent(inviteText)}`,
+        '_blank',
+        'noopener,noreferrer'
+      );
+      return;
+    }
+
+    setInviteBusy(true);
+    try {
+      const code = await ensureServerInviteCode();
+      if (!code) {
+        setInviteError('Server unreachable — make sure the Friend Grove server is running.');
+        return;
+      }
+      const { inviteText } = formatInvitePayload(code);
+      setInviteSent(true);
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(inviteText)}`;
+      const popup = window.open(waUrl, '_blank', 'noopener,noreferrer');
+      if (!popup) {
+        window.location.href = waUrl;
+      }
+    } finally {
+      setInviteBusy(false);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -643,6 +747,7 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
           birthday,
           anniversary,
           photo: finalPhoto,
+          customPhoto: customPhotoOverride || friend.customPhoto,
           slotIndex,
           clusterId,
           invitedAt: inviteSent ? friend.invitedAt ?? new Date().toISOString() : friend.invitedAt,
@@ -653,8 +758,8 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
           birthday,
           anniversary,
           photo: finalPhoto,
+          customPhoto: customPhotoOverride,
           joined: false,
-          isPrimary: false,
           slotIndex,
           clusterId,
           invitedAt: new Date().toISOString(),
@@ -787,10 +892,16 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
           </div>
         </div>
 
-        {/* Lower Dark-Studio Glass Edit Sheet (Zero overlap with 3D Coin + safe-area bottom clearance!) */}
+        {/* Lower Dark-Studio Glass Edit Sheet (Zero overlap with 3D Coin + safe-area & mobile keyboard clearance!) */}
         <form
           onSubmit={handleSubmit}
-          className={`flex-1 min-h-0 w-full bg-[#161B1B]/95 backdrop-blur-xl border-t border-[#D6B15E]/32 rounded-t-[28px] px-5 pt-3 pb-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.85rem))] flex flex-col gap-3 overflow-y-auto no-scrollbar shadow-[0_-18px_50px_rgba(0,0,0,0.85)] pointer-events-auto transition-all duration-350 ${
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            paddingBottom:
+              'calc(max(1.25rem, env(safe-area-inset-bottom, 0px) + 0.85rem) + var(--fg-kb-inset, 0px))',
+          }}
+          className={`flex-1 min-h-0 w-full select-text bg-[#161B1B]/95 backdrop-blur-xl border-t border-[#D6B15E]/32 rounded-t-[28px] px-5 pt-3 flex flex-col gap-3 overflow-y-auto no-scrollbar shadow-[0_-18px_50px_rgba(0,0,0,0.85)] pointer-events-auto transition-all duration-350 ${
             panelVisible && !isClosing
               ? 'opacity-100 translate-y-0'
               : 'opacity-0 translate-y-8 pointer-events-none'
@@ -832,56 +943,66 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
             </div>
           </div>
 
-          {/* Existing Friend Actions OR Aligned Invite Link Strip */}
+          {/* Existing Friend Private Chat + Send Gift Actions */}
           {friend ? (
-            <div className="grid grid-cols-2 gap-2.5">
-              <Button
-                variant="accent"
-                size="sm"
-                className="h-10"
-                onClick={() => flyBackAndFinish(() => onBookGift(friend.id))}
-              >
-                <Gift className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Book Surprise</span>
-              </Button>
+            <div className={onOpenGifting ? 'grid grid-cols-2 gap-2' : undefined}>
               <Button
                 variant="secondary"
                 size="sm"
-                className="h-10"
+                className="w-full h-10 border-[#D6B15E]/35"
                 onClick={() => flyBackAndFinish(() => onOpenChat(friend.id))}
               >
                 <MessageCircle className="w-3.5 h-3.5 text-[#D6B15E]" aria-hidden="true" />
-                <span>Open Chat</span>
+                <span>{onOpenGifting ? 'Open Chat' : 'Open Private Chat'}</span>
               </Button>
+              {onOpenGifting ? (
+                <button
+                  type="button"
+                  onClick={() => flyBackAndFinish(() => onOpenGifting(friend.id))}
+                  className="w-full h-10 px-3 rounded-2xl border border-[#E5C26C]/55 bg-gradient-to-b from-[#2E2513] to-[#1D170C] hover:brightness-110 active:scale-[0.98] text-[#FFE291] text-xs font-bold flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(214,177,94,0.18)] transition cursor-pointer"
+                >
+                  <Gift className="w-3.5 h-3.5 text-[#F0CC74] shrink-0" aria-hidden="true" />
+                  <span>Send Gift</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
 
           {/* Cleanly Aligned WhatsApp + Copy Invite Bar */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleWhatsAppInvite}
-              className="min-h-[40px] px-3 py-2 rounded-2xl border border-[#4ADE80]/35 bg-[#16A34A]/18 hover:bg-[#16A34A]/28 text-[#BBF7D0] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">WhatsApp</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyInvite}
-              className={`min-h-[40px] px-3 py-2 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                copiedInvite || inviteSent
-                  ? 'bg-[#D6B15E]/22 border-[#F5C556]/60 text-[#FFE596]'
-                  : 'bg-[#D6B15E]/10 hover:bg-[#D6B15E]/18 border-[#D6B15E]/35 text-[#E8C97A]'
-              }`}
-            >
-              {copiedInvite ? (
-                <Check className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="truncate">{copiedInvite ? 'Copied!' : 'Copy Invite'}</span>
-            </button>
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={inviteBusy}
+                onClick={handleWhatsAppInvite}
+                className="min-h-[40px] px-3 py-2 rounded-2xl border border-[#4ADE80]/35 bg-[#16A34A]/18 hover:bg-[#16A34A]/28 disabled:opacity-50 text-[#BBF7D0] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{inviteBusy ? 'Preparing...' : 'WhatsApp'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={inviteBusy}
+                onClick={handleCopyInvite}
+                className={`min-h-[40px] px-3 py-2 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                  copiedInvite || inviteSent
+                    ? 'bg-[#D6B15E]/22 border-[#F5C556]/60 text-[#FFE596]'
+                    : 'bg-[#D6B15E]/10 hover:bg-[#D6B15E]/18 border-[#D6B15E]/35 text-[#E8C97A]'
+                }`}
+              >
+                {copiedInvite ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">
+                  {copiedInvite ? 'Link Copied!' : inviteBusy ? 'Preparing...' : 'Copy Invite'}
+                </span>
+              </button>
+            </div>
+            {inviteError && (
+              <p className="text-[11px] text-[#F5D99B] px-1">{inviteError}</p>
+            )}
           </div>
 
           {/* Form Inputs */}
@@ -895,7 +1016,7 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Maya"
+                placeholder="Enter friend's name"
                 required={!inviteSent}
                 className="w-full h-[42px] mt-1 px-3.5 rounded-2xl bg-[#212727] border border-white/15 text-sm text-[#F4F1EA] placeholder:text-[#707C77] focus:outline-none focus:border-[#D6B15E]"
               />
@@ -940,7 +1061,7 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
 
           {/* Footer Submit & Delete Row */}
           <div className="flex items-center gap-2.5 pt-1 mt-auto">
-            {friend && !friend.isPrimary && onDelete && (
+            {friend && onDelete && (
               <Button
                 variant="destructive"
                 size="icon"
@@ -957,6 +1078,21 @@ export const CoinFlipStage3D: React.FC<CoinFlipStage3DProps> = ({
           </div>
         </form>
       </div>
+
+      {pendingCropSrc && (
+        <PhotoCropModal
+          imageSrc={pendingCropSrc}
+          title={name.trim() ? `Crop ${name.trim()}'s Coin` : 'Crop Friend Portrait'}
+          subtitle="Frame the portrait inside the 3D brass medallion"
+          onCancel={() => setPendingCropSrc(null)}
+          onApply={(cropped) => {
+            setPhoto(cropped);
+            setCustomPhotoOverride(true);
+            applyCoinTexture(cropped, true);
+            setPendingCropSrc(null);
+          }}
+        />
+      )}
     </div>
   );
 };
