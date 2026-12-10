@@ -23,7 +23,7 @@ export function createMediaStorage(
 
   const hasS3Creds = Boolean(
     config.S3_BUCKET &&
-      config.S3_ENDPOINT &&
+      config.resolvedS3Endpoint &&
       config.S3_ACCESS_KEY_ID &&
       config.S3_SECRET_ACCESS_KEY
   );
@@ -31,16 +31,17 @@ export function createMediaStorage(
   if (config.MEDIA_STORAGE_DRIVER === 's3' || (config.MEDIA_STORAGE_DRIVER === 'auto' && hasS3Creds)) {
     if (!hasS3Creds) {
       throw new Error(
-        'MEDIA_STORAGE_DRIVER=s3 requires S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY'
+        'MEDIA_STORAGE_DRIVER=s3 requires S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and either S3_ENDPOINT or an AWS S3_REGION (e.g. ap-south-1)'
       );
     }
     return new S3CompatibleMediaStore({
-      endpoint: config.S3_ENDPOINT,
+      endpoint: config.resolvedS3Endpoint,
       bucket: config.S3_BUCKET,
       region: config.S3_REGION,
       accessKeyId: config.S3_ACCESS_KEY_ID,
       secretAccessKey: config.S3_SECRET_ACCESS_KEY,
-      forcePathStyle: config.S3_FORCE_PATH_STYLE,
+      sessionToken: config.S3_SESSION_TOKEN || undefined,
+      forcePathStyle: config.resolvedS3ForcePathStyle,
       directPresign: config.S3_DIRECT_PRESIGN,
     });
   }

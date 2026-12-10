@@ -105,6 +105,7 @@ export function registerMediaRoutes(
         return {
           objectKey: safeKey,
           mediaDriver: mediaStore.driver,
+          directPresign: true,
           uploadUrl: direct.uploadUrl,
           downloadUrl: direct.downloadUrl,
           maxBytes: limit.maxBytes,

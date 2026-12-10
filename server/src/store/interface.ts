@@ -18,6 +18,7 @@ import type {
 export interface DataStore {
   readonly driver: 'json-file' | 'postgres';
   init(): Promise<void>;
+  ping(): Promise<boolean>;
   close(): Promise<void>;
 
   // Members & passwordless device sessions

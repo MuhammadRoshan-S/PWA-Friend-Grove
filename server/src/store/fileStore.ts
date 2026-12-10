@@ -89,6 +89,10 @@ export class JsonFileStore implements DataStore {
     }
   }
 
+  async ping(): Promise<boolean> {
+    return true;
+  }
+
   async close(): Promise<void> {
     await this.writeQueue;
   }

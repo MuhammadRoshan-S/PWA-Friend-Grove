@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildServer } from '../dist/app.js';
+import { S3CompatibleMediaStore } from '../dist/media/s3MediaStore.js';
 import { JsonFileStore } from '../dist/store/fileStore.js';
 
 describe('Friend Grove Zero-Knowledge Node.js Backend', () => {
@@ -667,5 +668,64 @@ describe('Friend Grove Zero-Knowledge Node.js Backend', () => {
       payload: { status: 'cancelled' },
     });
     assert.equal(cancelDeliveredRes.statusCode, 400);
+  });
+
+  it('GET /api/ready verifies active database ping for AWS/GCP readiness probes', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/ready' });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.status, 'ready');
+    assert.equal(body.dbOk, true);
+    assert.equal(body.storageDriver, 'json-file');
+    assert.equal(body.mediaDriver, 'local');
+  });
+
+  it('S3CompatibleMediaStore generates valid SigV4 direct presigned URLs for AWS S3 (with STS token) and GCP GCS', async () => {
+    const awsStore = new S3CompatibleMediaStore({
+      endpoint: 'https://s3.ap-south-1.amazonaws.com',
+      bucket: 'friend-grove-prod-media',
+      region: 'ap-south-1',
+      accessKeyId: 'AKIATESTKEY123456',
+      secretAccessKey: 'test-secret-access-key-0123456789',
+      sessionToken: 'FwoGZXIvYXdzEBYaTESTTOKEN',
+      forcePathStyle: false,
+      directPresign: true,
+    });
+    const awsUrls = await awsStore.createDirectPresignedUrls(
+      'encrypted/video/test_clip.enc',
+      'application/octet-stream',
+      300
+    );
+    assert.ok(awsUrls);
+    assert.ok(
+      awsUrls.uploadUrl.startsWith(
+        'https://friend-grove-prod-media.s3.ap-south-1.amazonaws.com/encrypted/video/test_clip.enc?'
+      )
+    );
+    assert.ok(awsUrls.uploadUrl.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'));
+    assert.ok(awsUrls.uploadUrl.includes('X-Amz-Security-Token=FwoGZXIvYXdzEBYaTESTTOKEN'));
+    assert.ok(awsUrls.uploadUrl.includes('X-Amz-Signature='));
+
+    const gcpStore = new S3CompatibleMediaStore({
+      endpoint: 'https://storage.googleapis.com',
+      bucket: 'friend-grove-gcp-media',
+      region: 'auto',
+      accessKeyId: 'GOOG1ETESTHMACKEY',
+      secretAccessKey: 'gcp-hmac-secret-0123456789',
+      forcePathStyle: true,
+      directPresign: true,
+    });
+    const gcpUrls = await gcpStore.createDirectPresignedUrls(
+      'encrypted/audio/voice_wish.enc',
+      'application/octet-stream',
+      300
+    );
+    assert.ok(gcpUrls);
+    assert.ok(
+      gcpUrls.uploadUrl.startsWith(
+        'https://storage.googleapis.com/friend-grove-gcp-media/encrypted/audio/voice_wish.enc?'
+      )
+    );
+    assert.ok(gcpUrls.uploadUrl.includes('X-Amz-Signature='));
   });
 });

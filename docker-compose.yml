@@ -28,22 +28,41 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: 8080
-      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
-      APP_SECRET: replace-this-docker-secret-with-a-long-random-value
-      DATABASE_URL: postgres://friend_grove:friend_grove_dev_password@postgres:5432/friend_grove
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      APP_SECRET: ${APP_SECRET:-replace-this-docker-secret-with-a-long-random-value}
+      DATABASE_URL: ${DATABASE_URL:-postgres://friend_grove:friend_grove_dev_password@postgres:5432/friend_grove}
+      MEDIA_STORAGE_DRIVER: ${MEDIA_STORAGE_DRIVER:-auto}
       MEDIA_STORAGE_DIR: /app/data/media
+      # Optional AWS S3 / GCP Cloud Storage HMAC settings (leave blank for local volume)
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_SESSION_TOKEN: ${S3_SESSION_TOKEN:-}
+      S3_DIRECT_PRESIGN: ${S3_DIRECT_PRESIGN:-false}
     ports:
       - "8080:8080"
     volumes:
       - encrypted_media:/app/data/media
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   web:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     restart: unless-stopped
     depends_on:
-      - server
+      server:
+        condition: service_healthy
+    environment:
+      API_UPSTREAM: http://server:8080
     ports:
       - "3000:8080"
 

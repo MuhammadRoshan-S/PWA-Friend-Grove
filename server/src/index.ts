@@ -14,9 +14,20 @@ async function main() {
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
+  if (
+    config.isProduction &&
+    config.APP_SECRET === 'friend-grove-dev-secret-replace-in-production'
+  ) {
+    app.log.warn(
+      'SECURITY WARNING: APP_SECRET is still set to the development default. Set a 32+ byte random APP_SECRET in production.'
+    );
+  }
+
   await app.listen({ host: config.HOST, port: config.PORT });
   app.log.info(
-    `Friend Grove Zero-Knowledge Node.js API listening on http://${config.HOST}:${config.PORT} (db: ${store.driver}, media: ${mediaStore.driver})`
+    `Friend Grove Zero-Knowledge Node.js API listening on http://${config.HOST}:${config.PORT} (db: ${store.driver}, media: ${mediaStore.driver}${
+      mediaStore.driver === 's3' ? `, bucket: ${config.S3_BUCKET}, region: ${config.S3_REGION}` : ''
+    })`
   );
 }
 

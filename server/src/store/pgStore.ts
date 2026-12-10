@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
+import { config } from '../config.js';
 import { computeEtag } from '../lib/security.js';
 import type {
   CircleSnapshotRecord,
@@ -78,6 +79,15 @@ export class PostgresStore implements DataStore {
        ALTER TABLE wishes ADD COLUMN IF NOT EXISTS media_size_bytes INTEGER;
        ALTER TABLE wishes ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;`
     );
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      await this.pool.query('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async close(): Promise<void> {
@@ -763,9 +773,11 @@ export class PostgresStore implements DataStore {
 }
 
 function buildPgPool(connectionString: string, overrideHostIp?: string): Pool {
+  const sslExplicitlyDisabled = /sslmode=disable/i.test(connectionString);
   const needsSsl =
-    /sslmode=(require|verify-ca|verify-full)/i.test(connectionString) ||
-    /neon\.tech|rds\.amazonaws\.com|cloudsql|supabase\.co/i.test(connectionString);
+    !sslExplicitlyDisabled &&
+    (/sslmode=(require|verify-ca|verify-full)/i.test(connectionString) ||
+      /neon\.tech|rds\.amazonaws\.com|aurora|cloudsql|supabase\.co/i.test(connectionString));
   const parsedUrl = new URL(connectionString);
   const originalHostname = parsedUrl.hostname;
   parsedUrl.searchParams.delete('channel_binding');
@@ -783,7 +795,7 @@ function buildPgPool(connectionString: string, overrideHostIp?: string): Pool {
           servername: originalHostname,
         }
       : undefined,
-    max: 10,
+    max: config.PG_POOL_MAX,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
   });

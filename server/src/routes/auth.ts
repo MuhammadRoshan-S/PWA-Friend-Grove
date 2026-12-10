@@ -80,10 +80,11 @@ export function registerAuthRoutes(
       expiresAt,
     });
 
+    const cookieSecure = config.isProduction || config.COOKIE_SAME_SITE === 'none';
     reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
       httpOnly: true,
-      sameSite: 'lax',
-      secure: config.isProduction,
+      sameSite: config.COOKIE_SAME_SITE,
+      secure: cookieSecure,
       path: '/',
       maxAge: config.SESSION_TTL_DAYS * 24 * 60 * 60,
     });
@@ -135,10 +136,11 @@ export function registerAuthRoutes(
       expiresAt,
     });
 
+    const cookieSecure = config.isProduction || config.COOKIE_SAME_SITE === 'none';
     reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
       httpOnly: true,
-      sameSite: 'lax',
-      secure: config.isProduction,
+      sameSite: config.COOKIE_SAME_SITE,
+      secure: cookieSecure,
       path: '/',
       maxAge: config.SESSION_TTL_DAYS * 24 * 60 * 60,
     });
@@ -159,7 +161,11 @@ export function registerAuthRoutes(
     if (request.sessionTokenHash) {
       await store.deleteSession(request.sessionTokenHash);
     }
-    reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    reply.clearCookie(SESSION_COOKIE_NAME, {
+      path: '/',
+      sameSite: config.COOKIE_SAME_SITE,
+      secure: config.isProduction || config.COOKIE_SAME_SITE === 'none',
+    });
     return { ok: true };
   });
 }

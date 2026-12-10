@@ -108,17 +108,20 @@ export async function encryptAndUploadMedia(
       const presigned = (await presignRes.json()) as {
         uploadUrl: string;
         uploadPath?: string;
+        directPresign?: boolean;
       };
-      // Prefer relative same-origin path when proxied (avoids HTTP mixed-content behind HTTPS Cloudflare Tunnel!)
-      const uploadTarget = !apiBase && presigned.uploadPath
-        ? presigned.uploadPath
-        : presigned.uploadPath
-        ? `${apiBase}${presigned.uploadPath}`
-        : presigned.uploadUrl;
+      // Direct presigned AWS S3 / GCP Cloud Storage PUT URLs must omit cookies (`credentials: 'omit'`)
+      // because S3/GCS CORS rejects `Access-Control-Allow-Credentials` on presigned uploads.
+      const isDirectCloudUpload = Boolean(presigned.directPresign || !presigned.uploadPath);
+      const uploadTarget = isDirectCloudUpload
+        ? presigned.uploadUrl
+        : !apiBase
+        ? presigned.uploadPath!
+        : `${apiBase}${presigned.uploadPath!}`;
 
       const putRes = await fetch(uploadTarget, {
         method: 'PUT',
-        credentials: 'include',
+        credentials: isDirectCloudUpload ? 'omit' : 'include',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: ciphertext,
       });

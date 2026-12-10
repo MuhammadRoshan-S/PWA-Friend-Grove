@@ -11,6 +11,7 @@ export interface S3StorageConfig {
   region: string; // e.g. ap-south-1 | us-east-1 | auto
   accessKeyId: string;
   secretAccessKey: string;
+  sessionToken?: string; // Optional AWS STS temporary security token (ECS / App Runner / IAM roles)
   forcePathStyle?: boolean;
   directPresign?: boolean;
 }
@@ -97,6 +98,9 @@ export class S3CompatibleMediaStore implements MediaStorageAdapter {
       'x-amz-content-sha256': payloadHash,
       'x-amz-date': amzDate,
     };
+    if (this.cfg.sessionToken) {
+      lowerHeaders['x-amz-security-token'] = this.cfg.sessionToken.trim();
+    }
     for (const [k, v] of Object.entries(extraHeaders)) {
       lowerHeaders[k.toLowerCase()] = v.trim();
     }
@@ -124,6 +128,7 @@ export class S3CompatibleMediaStore implements MediaStorageAdapter {
       ...extraHeaders,
       'x-amz-content-sha256': payloadHash,
       'x-amz-date': amzDate,
+      ...(this.cfg.sessionToken ? { 'x-amz-security-token': this.cfg.sessionToken.trim() } : {}),
       Authorization: `AWS4-HMAC-SHA256 Credential=${this.cfg.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
     };
 
@@ -146,6 +151,9 @@ export class S3CompatibleMediaStore implements MediaStorageAdapter {
       ['X-Amz-Expires', String(Math.max(60, Math.min(86400, expiresInSec)))],
       ['X-Amz-SignedHeaders', 'host'],
     ];
+    if (this.cfg.sessionToken) {
+      queryPairs.push(['X-Amz-Security-Token', this.cfg.sessionToken.trim()]);
+    }
     queryPairs.sort((a, b) => a[0].localeCompare(b[0]));
 
     const canonicalQuery = queryPairs

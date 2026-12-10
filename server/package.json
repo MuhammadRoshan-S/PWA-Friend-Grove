@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/api.test.mjs",
+    "db:verify": "node scripts/verify-db.mjs",
     "start": "node dist/index.js"
   },
   "dependencies": {
